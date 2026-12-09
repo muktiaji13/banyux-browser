@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
+use crate::client_handlers::BanyuxClient;
 use crate::sandbox_audit::inspect_process_tree_sandboxes;
 use crate::scheme_handler::BANYUX_SCHEME_OPTIONS;
 use crate::window_manager::{handle_relaunch_command_line, spawn_chrome_window, EngineContext};
@@ -143,6 +144,20 @@ wrap_browser_process_handler! {
                 return 1;
             }
             0
+        }
+
+        fn default_client(&self) -> Option<Client> {
+            let profile_id = self.engine.resolve_configured_default_profile_id();
+            let hp = self.engine.core.config().homepage;
+            let win_session = self.engine.core.tabs.open_window(profile_id, false, &hp);
+            let tab_id = win_session.tabs.first().map(|t| t.tab_id).unwrap_or(1);
+            Some(BanyuxClient::new(
+                self.engine.clone(),
+                win_session.window_id,
+                tab_id,
+                profile_id,
+                false,
+            ))
         }
     }
 }

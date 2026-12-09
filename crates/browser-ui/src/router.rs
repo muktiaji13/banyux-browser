@@ -38,7 +38,7 @@ pub struct UiResponse {
 impl UiResponse {
     pub fn html_ok(nonce: &str, html: String) -> Self {
         let csp = format!(
-            "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; connect-src banyux://api; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; connect-src banyux://api 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         );
         Self {
             status_code: 200,
@@ -262,6 +262,11 @@ impl WebUiRouter {
 
         if host == "api" {
             return self.handle_api(&path, req);
+        }
+        if is_trusted_banyux_origin(&req.url) {
+            if let Some(api_subpath) = path.strip_prefix("api/") {
+                return self.handle_api(api_subpath, req);
+            }
         }
 
         if !req.method.eq_ignore_ascii_case("GET") {

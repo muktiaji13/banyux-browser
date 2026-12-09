@@ -131,3 +131,122 @@ fn private_mode_history_and_permission_apis_never_mutate_normal_sqlite_and_priva
     core.shutdown();
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
+    let css_lower = browser_ui::theme::BANYUX_BASE_CSS.to_ascii_lowercase();
+    assert!(
+        css_lower.contains("#0ea5e9") && css_lower.contains("#38bdf8") && css_lower.contains("#0b1220"),
+        "BANYUX_BASE_CSS must use BANYUX OS signature sky/ocean blue (#0EA5E9 / #38BDF8) and deep slate (#0B1220)"
+    );
+    for forbidden_green in ["#2ea043", "#3fb950", "#1a7f37", "#116329"] {
+        assert!(
+            !css_lower.contains(forbidden_green),
+            "BANYUX_BASE_CSS must not contain green accent token {forbidden_green}"
+        );
+    }
+
+    let tmp = std::env::temp_dir().join(format!("banyux_s9_ui_blue_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let paths = BrowserPaths::from_roots(
+        &tmp.join("cfg"),
+        &tmp.join("data"),
+        &tmp.join("cache"),
+        &tmp.join("Downloads"),
+    );
+
+    let (core, default_prof) = BrowserCore::initialize(paths).expect("init core");
+    let tok = CapabilityToken::generate().expect("token");
+    let tok_hex = tok.as_hex().to_string();
+    let router = WebUiRouter::new(core.clone(), tok);
+
+    let newtab_resp = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://newtab".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: None,
+        referrer: None,
+        x_banyux_token: None,
+        body: Vec::new(),
+    });
+    assert_eq!(newtab_resp.status_code, 200);
+    let csp = newtab_resp
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("Content-Security-Policy"))
+        .map(|(_, v)| v.as_str())
+        .expect("CSP header");
+    assert!(
+        csp.contains("connect-src banyux://api 'self'"),
+        "CSP must allow same-origin 'self' fetch on banyux://* pages; got: {csp}"
+    );
+
+    let html = String::from_utf8_lossy(&newtab_resp.body);
+    assert!(
+        html.contains("fetch(\"/api/\"") && !html.contains("fetch(\"banyux://api/\""),
+        "WebUI must use same-origin fetch(\"/api/...\") to avoid Blink cross-origin Failed to fetch"
+    );
+    for speed_dial_url in [
+        "https://www.youtube.com",
+        "https://github.com",
+        "https://duckduckgo.com",
+        "https://www.wikipedia.org",
+    ] {
+        assert!(
+            html.contains(speed_dial_url),
+            "banyux://newtab must render Speed-Dial quick link {speed_dial_url}"
+        );
+    }
+
+    // Same-origin POST `banyux://newtab/api/omnibox/resolve` for `youtube.com` must succeed (200 OK)
+    let resolve_ok = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://newtab/api/omnibox/resolve".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: Some("banyux://newtab".to_string()),
+        referrer: Some("banyux://newtab".to_string()),
+        x_banyux_token: Some(tok_hex.clone()),
+        body: br#"{"input":"youtube.com"}"#.to_vec(),
+    });
+    assert_eq!(
+        resolve_ok.status_code,
+        200,
+        "Same-origin POST banyux://newtab/api/omnibox/resolve failed: {}",
+        String::from_utf8_lossy(&resolve_ok.body)
+    );
+    let resolve_json = String::from_utf8_lossy(&resolve_ok.body);
+    assert!(
+        resolve_json.contains("\"target_url\":\"https://youtube.com\""),
+        "Omnibox resolve for youtube.com must return https://youtube.com, got: {resolve_json}"
+    );
+
+    // Untrusted web origin or bad token against same-origin `/api/` path must STILL return 403!
+    let resolve_evil_origin = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://newtab/api/omnibox/resolve".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: Some("https://evil.example".to_string()),
+        referrer: Some("https://evil.example".to_string()),
+        x_banyux_token: Some(tok_hex),
+        body: br#"{"input":"youtube.com"}"#.to_vec(),
+    });
+    assert_eq!(resolve_evil_origin.status_code, 403);
+
+    let resolve_bad_tok = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://newtab/api/omnibox/resolve".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: Some("banyux://newtab".to_string()),
+        referrer: Some("banyux://newtab".to_string()),
+        x_banyux_token: Some("f".repeat(64)),
+        body: br#"{"input":"youtube.com"}"#.to_vec(),
+    });
+    assert_eq!(resolve_bad_tok.status_code, 403);
+
+    core.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
+}

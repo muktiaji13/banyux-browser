@@ -97,6 +97,14 @@ struct S9State {
     priv_downloads_after_single_tab_close: usize,
     relaunch_isolated_work_window: bool,
     geo_auto_accepted: bool,
+    chrome_accent_color: u32,
+    can_go_back_from_history: bool,
+    initial_default_window_id: u64,
+    type_normal_multitab_opened: bool,
+    newtab_wait_ticks: u8,
+    fallback_newtab_requested: bool,
+    fetch_probe_sent: bool,
+    fetch_wait_ticks: u8,
 }
 
 wrap_task! {
@@ -149,16 +157,26 @@ wrap_task! {
                     });
                     if app_loaded {
                         s.phase = 1;
+                        if let Some(ctx) = self
+                            .engine
+                            .get_or_create_request_context(self.default_prof_id, false)
+                        {
+                            s.chrome_accent_color = ctx.chrome_color_scheme_color();
+                        }
                         // 1) Inject iframe external protocol (Critical #6), geolocation request while
                         // only Notifications=Allow (Critical #5), and symlinked download trigger (Critical #4)
-                        let normal_b = {
+                        let normal_binding = {
                             let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
                             guard
                                 .browsers
                                 .values()
                                 .find(|b| !b.is_private && b.profile_id == self.default_prof_id)
-                                .map(|b| b.browser.clone())
+                                .cloned()
                         };
+                        if let Some(nb) = &normal_binding {
+                            s.initial_default_window_id = nb.window_id;
+                        }
+                        let normal_b = normal_binding.map(|b| b.browser);
                         if let Some(mf) = normal_b.and_then(|b| b.main_frame()) {
                             let js_code = concat!(
                                 "(function(){",
@@ -324,29 +342,129 @@ wrap_task! {
                     }
                 }
                 4 => {
-                    let history_served = events
-                        .iter()
-                        .any(|e| e.contains(":banyux://history"));
-                    if history_served {
+                    let history_loaded = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:") && e.contains(":banyux://history")
+                    });
+                    if history_loaded {
                         s.phase = 5;
+                        let init_win_id = s.initial_default_window_id;
                         let normal_b = {
                             let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
                             guard
                                 .browsers
                                 .values()
-                                .find(|b| !b.is_private && b.profile_id == self.default_prof_id)
+                                .find(|b| !b.is_private && b.window_id == init_win_id)
                                 .map(|b| b.browser.clone())
                         };
-                        if let Some(mf) = normal_b.and_then(|b| b.main_frame()) {
-                            mf.load_url(Some(&CefString::from(
-                                "banyux://crash?reason=renderer_process_terminated",
-                            )));
+                        if let Some(b) = normal_b {
+                            s.can_go_back_from_history = b.can_go_back() != 0;
+                            // Execute IDC_NEW_TAB (34014) in the TYPE_NORMAL Chrome window!
+                            if let Some(host) = b.host() {
+                                host.execute_chrome_command(
+                                    34014,
+                                    WindowOpenDisposition::CURRENT_TAB,
+                                );
+                            }
+                            if let Some(mf) = b.main_frame() {
+                                mf.load_url(Some(&CefString::from(
+                                    "banyux://crash?reason=renderer_process_terminated",
+                                )));
+                            }
                         }
                     }
                 }
                 5 => {
                     let crash_served = events.iter().any(|e| e.contains(":banyux://crash"));
-                    if crash_served {
+                    let init_win_id = s.initial_default_window_id;
+                    let tabs_in_init_win = {
+                        let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard
+                            .browsers
+                            .values()
+                            .filter(|b| !b.is_private && b.window_id == init_win_id)
+                            .count()
+                    };
+                    if tabs_in_init_win >= 2 {
+                        s.type_normal_multitab_opened = true;
+                    }
+                    s.newtab_wait_ticks = s.newtab_wait_ticks.saturating_add(1);
+
+                    let newtab_loaded = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:") && e.contains(":banyux://newtab")
+                    });
+
+                    if crash_served
+                        && s.newtab_wait_ticks >= 10
+                        && !newtab_loaded
+                        && !s.fallback_newtab_requested
+                    {
+                        s.fallback_newtab_requested = true;
+                        // Fallback when running RED against old TYPE_POPUP window where IDC_NEW_TAB failed:
+                        // load banyux://newtab once so we STILL catch Blink `Failed to fetch`!
+                        let normal_b = {
+                            let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                            guard
+                                .browsers
+                                .values()
+                                .find(|b| !b.is_private && b.window_id == init_win_id)
+                                .map(|b| b.browser.clone())
+                        };
+                        if let Some(mf) = normal_b.and_then(|b| b.main_frame()) {
+                            mf.load_url(Some(&CefString::from("banyux://newtab")));
+                        }
+                    }
+
+                    if crash_served && newtab_loaded && !s.fetch_probe_sent {
+                        s.fetch_probe_sent = true;
+                        let candidates: Vec<Browser> = {
+                            let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                            guard
+                                .browsers
+                                .values()
+                                .filter(|b| !b.is_private && b.window_id == init_win_id)
+                                .map(|b| b.browser.clone())
+                                .collect()
+                        };
+                        let mut newtab_browser = None;
+                        for cand in candidates {
+                            let u = cand
+                                .main_frame()
+                                .map(|f| CefString::from(&f.url()).to_string())
+                                .unwrap_or_default();
+                            if u.starts_with("banyux://newtab") {
+                                newtab_browser = Some(cand);
+                                break;
+                            }
+                        }
+                        if let Some(mf) = newtab_browser.and_then(|b| b.main_frame()) {
+                            let js_fetch = CefString::from(concat!(
+                                "(function(){",
+                                "  if (typeof window.__banyuxPost !== 'function') {",
+                                "    console.log('BANYUX_E2E_EVENT:NEWTAB_FETCH_ERR:missing_banyuxPost');",
+                                "    return;",
+                                "  }",
+                                "  window.__banyuxPost('omnibox/resolve', { input: 'youtube.com' })",
+                                "    .then(function(r){ console.log('BANYUX_E2E_EVENT:NEWTAB_FETCH_OK:' + (r && r.target_url ? r.target_url : '')); })",
+                                "    .catch(function(e){ console.log('BANYUX_E2E_EVENT:NEWTAB_FETCH_ERR:' + (e && e.message ? e.message : String(e))); });",
+                                "})();"
+                            ));
+                            mf.execute_java_script(
+                                Some(&js_fetch),
+                                Some(&CefString::from("banyux://s9-fetch-probe.js")),
+                                1,
+                            );
+                        }
+                    }
+
+                    let saw_fetch_result = events.iter().any(|e| {
+                        e.starts_with("BANYUX_E2E_EVENT:NEWTAB_FETCH_OK:")
+                            || e.starts_with("BANYUX_E2E_EVENT:NEWTAB_FETCH_ERR:")
+                    });
+                    if s.fetch_probe_sent {
+                        s.fetch_wait_ticks = s.fetch_wait_ticks.saturating_add(1);
+                    }
+
+                    if crash_served && (saw_fetch_result || s.fetch_wait_ticks >= 12) {
                         s.geo_auto_accepted = events
                             .iter()
                             .any(|e| e == "BANYUX_E2E_EVENT:GEO_GRANTED");
@@ -357,7 +475,7 @@ wrap_task! {
                             guard
                                 .browsers
                                 .values()
-                                .find(|b| !b.is_private && b.profile_id == self.default_prof_id)
+                                .find(|b| !b.is_private && b.window_id == init_win_id)
                                 .map(|b| b.browser.clone())
                         };
                         if let Some(mf) = normal_b.and_then(|b| b.main_frame()) {
@@ -417,6 +535,22 @@ wrap_browser_process_handler! {
 
             let mut watchdog = S9CloseAllTask::new(self.engine.clone());
             let _ = post_delayed_task(ThreadId::UI, Some(&mut watchdog), 14_000);
+        }
+
+        fn default_client(&self) -> Option<Client> {
+            let win_session = self.engine.core.tabs.open_window(
+                self.default_prof_id,
+                false,
+                "banyux://newtab",
+            );
+            let tab_id = win_session.tabs.first().map(|t| t.tab_id).unwrap_or(1);
+            Some(BanyuxClient::new(
+                self.engine.clone(),
+                win_session.window_id,
+                tab_id,
+                self.default_prof_id,
+                false,
+            ))
         }
     }
 }
@@ -725,6 +859,32 @@ fn main() {
     assert!(
         log_txt.contains("mailto") || events.iter().any(|e| e.contains("SUBFRAME_NAV_BLOCKED")),
         "Critical #6 failed: sub-frame mailto:-oProxyCommand=id bypassed on_before_browse! Log: {log_txt}"
+    );
+
+    // Live UX Fix #1: Real Chromium Blink/V8 `fetch()` from `banyux://newtab` via `window.__banyuxPost('omnibox/resolve', {input:'youtube.com'})`
+    // MUST succeed with `https://youtube.com` instead of `TypeError: Failed to fetch`!
+    assert!(
+        events
+            .iter()
+            .any(|e| e == "BANYUX_E2E_EVENT:NEWTAB_FETCH_OK:https://youtube.com"),
+        "Live UX Fix #1 failed: window.__banyuxPost('omnibox/resolve', {{input:'youtube.com'}}) on banyux://newtab threw Failed to fetch! Events: {events:?}"
+    );
+
+    // Live UX Fix #2: Full Chrome `TYPE_NORMAL` window supports Back history (`can_go_back()`) AND native multi-tab `IDC_NEW_TAB` (34014) inside the same window!
+    assert!(
+        final_st.can_go_back_from_history,
+        "Live UX Fix #2a failed: browser.can_go_back() was false after navigating /app -> banyux://history!"
+    );
+    assert!(
+        final_st.type_normal_multitab_opened,
+        "Live UX Fix #2b failed: IDC_NEW_TAB (34014) did not open a second managed tab inside the TYPE_NORMAL Chrome window (window was stuck in TYPE_POPUP without tab strip/back button/toolbar)!"
+    );
+
+    // Live UX Fix #3: Native Chrome window color scheme uses BANYUX Ocean Blue (`0xFF0EA5E9`)
+    assert_eq!(
+        final_st.chrome_accent_color, 0xFF0E_A5E9,
+        "Live UX Fix #3 failed: native Chrome RequestContext color scheme is 0x{:08X}, expected BANYUX Blue 0xFF0EA5E9",
+        final_st.chrome_accent_color
     );
 
     core.shutdown();

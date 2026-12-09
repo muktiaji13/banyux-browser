@@ -18,7 +18,8 @@ use std::time::Duration;
 
 const BANYUX_SCHEME_OPTIONS: i32 = (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_STANDARD as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_SECURE as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_LOCAL as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_DISPLAY_ISOLATED as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_CORS_ENABLED as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_FETCH_ENABLED as i32);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

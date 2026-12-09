@@ -74,7 +74,7 @@ pub fn render_shell_document(
          </head>\n\
          <body>\n\
            <header class=\"topbar\">\n\
-             <a class=\"brand\" href=\"banyux://newtab\">BANYUX Browser</a>\n\
+             <a class=\"brand\" href=\"banyux://newtab\"><span class=\"brand-dot\" aria-hidden=\"true\"></span><span>BANYUX Browser</span></a>\n\
              <nav class=\"navlinks\" aria-label=\"Internal Browser Pages\">{nav_html}</nav>\n\
            </header>\n\
            <main class=\"container\">\n\
@@ -84,7 +84,7 @@ pub fn render_shell_document(
            (function() {{\n\
              const BANYUX_TOKEN = \"{token_val}\";\n\
              async function banyuxPost(path, payload) {{\n\
-               const resp = await fetch(\"banyux://api/\" + path, {{\n\
+               const resp = await fetch(\"/api/\" + path, {{\n\
                  method: \"POST\",\n\
                  headers: {{\n\
                    \"Content-Type\": \"application/json\",\n\
@@ -131,11 +131,64 @@ pub fn render_newtab_page(
         ""
     };
 
+    let speed_dial_entries = [
+        ("YT", "YouTube", "youtube.com", "https://www.youtube.com"),
+        ("GH", "GitHub", "github.com", "https://github.com"),
+        (
+            "DD",
+            "DuckDuckGo",
+            "duckduckgo.com",
+            "https://duckduckgo.com",
+        ),
+        (
+            "WK",
+            "Wikipedia",
+            "wikipedia.org",
+            "https://www.wikipedia.org",
+        ),
+        (
+            "AR",
+            "ArchWiki",
+            "wiki.archlinux.org",
+            "https://wiki.archlinux.org",
+        ),
+        (
+            "EX",
+            "Extensions",
+            "banyux://extensions",
+            "banyux://extensions",
+        ),
+        (
+            "DL",
+            "Downloads",
+            "banyux://downloads",
+            "banyux://downloads",
+        ),
+        ("ST", "Settings", "banyux://settings", "banyux://settings"),
+    ];
+
+    let mut speed_html = String::new();
+    for (icon, name, host, href) in speed_dial_entries {
+        speed_html.push_str(&format!(
+            "<a class=\"speed-tile\" href=\"{href}\">\
+               <span class=\"speed-icon\" aria-hidden=\"true\">{icon}</span>\
+               <span class=\"speed-meta\">\
+                 <div class=\"speed-name\">{name}</div>\
+                 <div class=\"speed-host\">{host}</div>\
+               </span>\
+             </a>",
+            href = html_escape(href),
+            icon = html_escape(icon),
+            name = html_escape(name),
+            host = html_escape(host),
+        ));
+    }
+
     let mut bm_items = String::new();
-    for bm in bookmarks.iter().filter(|b| !b.is_folder).take(12) {
+    for bm in bookmarks.iter().filter(|b| !b.is_folder).take(10) {
         if let Some(url) = &bm.url {
             bm_items.push_str(&format!(
-                "<li><a href=\"{}\">{}</a> <span class=\"muted\">({})</span></li>",
+                "<li><a href=\"{}\">{}</a><span class=\"muted\">{}</span></li>",
                 html_escape(url),
                 html_escape(&bm.title),
                 html_escape(url)
@@ -143,7 +196,9 @@ pub fn render_newtab_page(
         }
     }
     if bm_items.is_empty() {
-        bm_items.push_str("<li class=\"muted\">No bookmarks saved in this profile yet.</li>");
+        bm_items.push_str(
+            "<li class=\"muted\">No bookmarks yet — click the ☆ star in the top address bar (Ctrl+D) to save any page.</li>",
+        );
     }
 
     let history_card = if is_private {
@@ -152,7 +207,7 @@ pub fn render_newtab_page(
         let mut hist_items = String::new();
         for h in recent_history.iter().take(8) {
             hist_items.push_str(&format!(
-                "<li><a href=\"{}\">{}</a> <span class=\"muted\">({} visits)</span></li>",
+                "<li><a href=\"{}\">{}</a><span class=\"muted\">{} visits</span></li>",
                 html_escape(&h.url),
                 html_escape(&h.title),
                 h.visit_count
@@ -161,25 +216,61 @@ pub fn render_newtab_page(
         if hist_items.is_empty() {
             hist_items.push_str("<li class=\"muted\">No recent visits recorded yet.</li>");
         }
-        format!("<section class=\"card\"><h2>Recently Visited</h2><ul>{hist_items}</ul></section>")
+        format!(
+            "<section class=\"card\">\
+               <div class=\"row\">\
+                 <h2 style=\"margin:0;flex:1\">Recently Visited</h2>\
+                 <a class=\"btn\" href=\"banyux://history\">All History</a>\
+               </div>\
+               <ul class=\"clean-list\">{hist_items}</ul>\
+             </section>"
+        )
+    };
+
+    let shield_label = if cfg.adblock_enabled {
+        "Ad & Tracker Shield: Active"
+    } else {
+        "Ad & Tracker Shield: Off"
+    };
+    let https_label = if cfg.https_first {
+        "HTTPS-First: Enabled"
+    } else {
+        "HTTPS-First: Standard"
     };
 
     let body = format!(
         "{private_banner}\
-         <section class=\"card\">\
-           <h1>Search or Enter Address</h1>\
-           <form id=\"omnibox-form\" class=\"row\">\
-             <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter URL\" autofocus aria-label=\"Address or search query\">\
+         <section class=\"hero-newtab\">\
+           <h1 class=\"hero-title\">BANYUX Browser</h1>\
+           <p class=\"hero-sub\">Fast, private Chromium-powered desktop browsing for BANYUX OS &amp; Linux</p>\
+           <form id=\"omnibox-form\" class=\"omnibox-pill\">\
+             <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter address (e.g. youtube.com)\" autofocus aria-label=\"Address or search query\">\
              <button type=\"submit\" class=\"primary\">Go</button>\
            </form>\
-           <p id=\"omnibox-msg\" class=\"muted\"></p>\
+           <div class=\"badge-row\">\
+             <span class=\"badge\">Search: {engine}</span>\
+             <span class=\"badge\">{shield_label}</span>\
+             <span class=\"badge\">{https_label}</span>\
+           </div>\
+           <p id=\"omnibox-msg\" class=\"muted\" style=\"margin:10px 0 0\"></p>\
          </section>\
          <section class=\"card\">\
-           <h2>Bookmarks &amp; Quick Links</h2>\
-           <ul>{bm_items}</ul>\
+           <h2>Quick Access</h2>\
+           <div class=\"speed-grid\">{speed_html}</div>\
          </section>\
-         {history_card}",
-        engine = html_escape(cfg.default_search_engine.as_str())
+         <div class=\"split-grid\">\
+           <section class=\"card\">\
+             <div class=\"row\">\
+               <h2 style=\"margin:0;flex:1\">Bookmarks</h2>\
+               <a class=\"btn\" href=\"banyux://bookmarks\">Manage</a>\
+             </div>\
+             <ul class=\"clean-list\">{bm_items}</ul>\
+           </section>\
+           {history_card}\
+         </div>",
+        engine = html_escape(cfg.default_search_engine.as_str()),
+        shield_label = html_escape(shield_label),
+        https_label = html_escape(https_label),
     );
 
     let script = r#"
@@ -187,11 +278,13 @@ pub fn render_newtab_page(
       if (form) {
         form.addEventListener("submit", async (ev) => {
           ev.preventDefault();
-          const q = document.getElementById("omnibox-q").value;
+          const raw = (document.getElementById("omnibox-q").value || "").trim();
+          if (!raw) { return; }
           const msg = document.getElementById("omnibox-msg");
+          if (msg) { msg.textContent = ""; }
           try {
-            const res = await window.__banyuxPost("omnibox/resolve", { input: q });
-            if (res.target_url) { window.location.assign(res.target_url); }
+            const res = await window.__banyuxPost("omnibox/resolve", { input: raw });
+            if (res && res.target_url) { window.location.assign(res.target_url); }
           } catch (err) {
             if (msg) { msg.textContent = err.message; }
           }
@@ -1018,11 +1111,14 @@ pub fn render_extensions_page(
 
     let body = format!(
         "<section class=\"card\">\
-           <h1>Extensions (CEF Chrome Runtime)</h1>\
+           <div class=\"row\">\
+             <h1 style=\"margin:0;flex:1\">Extensions (CEF Chrome Runtime)</h1>\
+             <a class=\"btn\" href=\"chrome://extensions\">Open Chromium Runtime Extensions Panel</a>\
+           </div>\
            <div class=\"notice\">\
              BANYUX Browser supports unpacked Manifest V3 extensions through CEF Chrome Runtime. \
              It does not claim universal Chrome Web Store compatibility; extensions are disabled in Private Browsing unless explicitly allowed. \
-             Changes to startup <code>--load-extension</code> directories take full effect on next profile launch (advanced runtime state is also inspectable at <code>chrome://extensions</code>).\
+             Changes to startup <code>--load-extension</code> directories take full effect on next profile launch (live toolbar pinning &amp; service workers are also available at <code>chrome://extensions</code>).\
            </div>\
            <form id=\"ext-install-form\" class=\"row\">\
              <input id=\"ext-slug\" type=\"text\" placeholder=\"slug (e.g. ublock-dev)\" required aria-label=\"Extension slug\">\

@@ -28,11 +28,12 @@ static CAPTURE_KERNEL_ARGV: extern "C" fn(c_int, *mut *mut c_char, *mut *mut c_c
 
 const BANYUX_SCHEME_OPTIONS: i32 = (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_STANDARD as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_SECURE as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_LOCAL as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_DISPLAY_ISOLATED as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_CORS_ENABLED as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_FETCH_ENABLED as i32);
 
 wrap_app! {
-    struct HelperCefApp;
+    struct HelperCefApp {}
 
     impl App {
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {

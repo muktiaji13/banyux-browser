@@ -11,9 +11,12 @@ use browser_core::downloads::DownloadControlAction;
 use browser_core::BrowserCore;
 use browser_ui::router::WebUiRouter;
 use cef::*;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+
+/// BANYUX OS signature sky/ocean blue (`#0EA5E9`) applied to Chromium's native frame,
+/// tab strip, active tab highlight, toolbar buttons, and omnibox focus ring.
+pub const BANYUX_CHROME_ACCENT_ARGB: u32 = 0xFF0E_A5E9;
 
 #[derive(Clone)]
 pub struct BrowserBinding {
@@ -197,6 +200,17 @@ impl EngineContext {
             ThemeMode::Light => ColorVariant::LIGHT,
         };
         req_ctx.set_chrome_color_scheme(variant, 0);
+        req_ctx.set_chrome_color_scheme(ColorVariant::TONAL_SPOT, BANYUX_CHROME_ACCENT_ARGB);
+
+        if let Some(mut val_home) = value_create() {
+            let _ = val_home.set_bool(1);
+            let mut err = CefString::default();
+            let _ = req_ctx.set_preference(
+                Some(&CefString::from("browser.show_home_button")),
+                Some(&mut val_home),
+                Some(&mut err),
+            );
+        }
 
         if let Some(mut val_false) = value_create() {
             let _ = val_false.set_bool(0);
@@ -351,81 +365,6 @@ impl EngineContext {
     }
 }
 
-wrap_window_delegate! {
-    struct BanyuxWindowDelegate {
-        browser_view: RefCell<Option<BrowserView>>,
-        is_private: bool,
-    }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size {
-                width: 1220,
-                height: 800,
-            }
-        }
-    }
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let bv_opt = self.browser_view.borrow().clone();
-            if let (Some(win), Some(bv)) = (window, bv_opt) {
-                let title = if self.is_private {
-                    "BANYUX Browser (Private Browsing)"
-                } else {
-                    "BANYUX Browser"
-                };
-                win.set_title(Some(&CefString::from(title)));
-                let mut view: View = (&bv).into();
-                win.add_child_view(Some(&mut view));
-                win.show();
-            }
-        }
-
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            *self.browser_view.borrow_mut() = None;
-        }
-
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            let bv_opt = self.browser_view.borrow().clone();
-            if let Some(bv) = bv_opt {
-                if let Some(browser) = bv.browser() {
-                    if let Some(host) = browser.host() {
-                        return host.try_close_browser();
-                    }
-                }
-            }
-            1
-        }
-
-        fn initial_show_state(&self, _window: Option<&mut Window>) -> ShowState {
-            ShowState::NORMAL
-        }
-
-        fn window_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
-        }
-    }
-}
-
-wrap_browser_view_delegate! {
-    struct BanyuxBrowserViewDelegate {}
-
-    impl ViewDelegate {}
-
-    impl BrowserViewDelegate {
-        fn chrome_toolbar_type(&self, _browser_view: Option<&mut BrowserView>) -> ChromeToolbarType {
-            ChromeToolbarType::NORMAL
-        }
-
-        fn browser_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::CHROME
-        }
-    }
-}
-
 pub fn spawn_chrome_window(
     engine: &Arc<EngineContext>,
     profile_id: i64,
@@ -446,20 +385,38 @@ pub fn spawn_chrome_window(
         profile_id,
         is_private,
     );
-    let mut bv_delegate = BanyuxBrowserViewDelegate::new();
+    let title = if is_private {
+        "BANYUX Browser (Private Browsing)"
+    } else {
+        "BANYUX Browser"
+    };
+    let window_info = WindowInfo {
+        window_name: CefString::from(title),
+        bounds: Rect {
+            x: 40,
+            y: 40,
+            width: 1280,
+            height: 820,
+        },
+        runtime_style: RuntimeStyle::CHROME,
+        ..Default::default()
+    };
     let browser_settings = BrowserSettings::default();
     let target_url = CefString::from(initial_url);
 
-    let browser_view = browser_view_create(
+    // Using `browser_host_create_browser` with `RuntimeStyle::CHROME` (rather than embedding a
+    // `CefBrowserView` inside `CefWindow`, which forces `BrowserWindowInterface::TYPE_POPUP`)
+    // creates a full `BrowserWindowInterface::TYPE_NORMAL` desktop browser window complete with
+    // multi-tab strip (+/x), Back, Forward, Reload, Home, Omnibox address bar, Bookmark Star,
+    // Extensions button, Downloads button, and 3-dot browser menu.
+    let _ = browser_host_create_browser(
+        Some(&window_info),
         Some(&mut client),
         Some(&target_url),
         Some(&browser_settings),
         None,
         req_ctx.as_mut(),
-        Some(&mut bv_delegate),
     );
-    let mut win_delegate = BanyuxWindowDelegate::new(RefCell::new(browser_view), is_private);
-    window_create_top_level(Some(&mut win_delegate));
 }
 
 pub fn handle_relaunch_command_line(engine: &Arc<EngineContext>, cmd: &CommandLine) {

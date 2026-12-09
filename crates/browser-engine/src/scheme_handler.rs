@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 pub const BANYUX_SCHEME_OPTIONS: i32 = (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_STANDARD
     as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_SECURE as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_LOCAL as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_DISPLAY_ISOLATED as i32)
+    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_CORS_ENABLED as i32)
     | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_FETCH_ENABLED as i32);
 
 struct ResponseBuffer {
@@ -54,11 +55,14 @@ fn read_post_data_bytes(req: &Request) -> Vec<u8> {
     if count == 0 || count > 16 {
         return Vec::new();
     }
-    let mut elements: Vec<Option<PostDataElement>> = Vec::with_capacity(count);
+    let mut elements: Vec<Option<PostDataElement>> = vec![None; count];
     post_data.elements(Some(&mut elements));
 
     let mut total = Vec::new();
     for elem in elements.into_iter().flatten() {
+        if elem.get_type() != PostdataelementType::BYTES {
+            continue;
+        }
         let len = elem.bytes_count();
         if len == 0 || total.len().saturating_add(len) > 512 * 1024 {
             continue;

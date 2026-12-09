@@ -26,6 +26,9 @@ pub enum BrowseInterceptDecision {
 
 fn map_chrome_internal_redirect(lower_url: &str, is_private: bool) -> Option<String> {
     let after = lower_url.strip_prefix("chrome://")?;
+    if after.starts_with("settings/help") {
+        return Some("banyux://diagnostics".to_string());
+    }
     let host_end = after.find(['/', '?', '#']).unwrap_or(after.len());
     let host = &after[..host_end];
 
@@ -40,6 +43,7 @@ fn map_chrome_internal_redirect(lower_url: &str, is_private: bool) -> Option<Str
         "bookmarks" => Some("banyux://bookmarks".to_string()),
         "settings" => Some("banyux://settings".to_string()),
         "password-manager" => Some("banyux://settings#passwords".to_string()),
+        "about" | "help" => Some("banyux://diagnostics".to_string()),
         _ => None,
     }
 }

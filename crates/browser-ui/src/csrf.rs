@@ -116,6 +116,34 @@ pub fn is_trusted_banyux_origin(raw: &str) -> bool {
     TRUSTED_BANYUX_PAGE_HOSTS.contains(&host)
 }
 
+fn is_valid_banyux_api_url(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    let without_frag = lower.split_once('#').map(|(b, _)| b).unwrap_or(&lower);
+    let without_query = without_frag
+        .split_once('?')
+        .map(|(b, _)| b)
+        .unwrap_or(without_frag);
+    let Some(after_scheme) = without_query.strip_prefix("banyux://") else {
+        return false;
+    };
+    if after_scheme.is_empty() || after_scheme.contains('@') {
+        return false;
+    }
+    let Some((host, raw_path)) = after_scheme.split_once('/') else {
+        return false;
+    };
+    let clean_path = raw_path.trim_matches('/');
+    if host == "api" {
+        return !clean_path.is_empty();
+    }
+    if TRUSTED_BANYUX_PAGE_HOSTS.contains(&host) {
+        if let Some(sub) = clean_path.strip_prefix("api/") {
+            return !sub.trim_matches('/').is_empty();
+        }
+    }
+    false
+}
+
 pub fn verify_banyux_api_request(
     method: &str,
     url: &str,
@@ -127,7 +155,7 @@ pub fn verify_banyux_api_request(
     if !method.eq_ignore_ascii_case("POST") && !method.eq_ignore_ascii_case("GET") {
         return Err(BrowserError::CsrfRejected);
     }
-    if !url.to_ascii_lowercase().starts_with("banyux://api/") {
+    if !is_valid_banyux_api_url(url) {
         return Err(BrowserError::CsrfRejected);
     }
 

@@ -15,6 +15,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 // Verified CEF 158 Chrome Runtime Command IDs (`include/cef_command_ids.h`)
+const IDC_HOME: c_int = 33003;
 const IDC_NEW_WINDOW: c_int = 34000;
 const IDC_NEW_INCOGNITO_WINDOW: c_int = 34001;
 const IDC_CLOSE_TAB: c_int = 34015;
@@ -68,7 +69,7 @@ wrap_command_handler! {
             {
                 0
             } else {
-                -1
+                1
             }
         }
 
@@ -79,6 +80,17 @@ wrap_command_handler! {
             _disposition: WindowOpenDisposition,
         ) -> c_int {
             match command_id {
+                IDC_HOME => {
+                    let target = if self.is_private {
+                        "banyux://newtab?mode=private".to_string()
+                    } else {
+                        self.engine.core.config().homepage
+                    };
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from(target.as_str())));
+                    }
+                    1
+                }
                 IDC_NEW_WINDOW => {
                     let hp = self.engine.core.config().homepage;
                     spawn_chrome_window(&self.engine, self.profile_id, false, &hp);
@@ -118,59 +130,54 @@ wrap_command_handler! {
                     if self.is_private {
                         return 1;
                     }
-                    if let Ok(Some(restored)) = self.engine.core.tabs.reopen_last_closed_tab(self.window_id) {
-                        if let Some(b) = browser {
-                            if let Some(f) = b.main_frame() {
-                                f.load_url(Some(&CefString::from(restored.url.as_str())));
-                                return 1;
-                            }
-                        }
-                    }
+                    let _ = self.engine.core.tabs.reopen_last_closed_tab(self.window_id);
+                    // Return 0 so Chrome's native TabRestoreService reopens the closed tab as a
+                    // brand-new tab in the TYPE_NORMAL tab strip without overwriting the current tab.
                     0
                 }
                 IDC_BOOKMARK_THIS_TAB => {
-                    if let Some(b) = browser {
-                        if let Some(f) = b.main_frame() {
-                            let url = CefString::from(&f.url()).to_string();
-                            let _ = self.engine.core.bookmarks.add_bookmark(
-                                self.profile_id,
-                                None,
-                                &url,
-                                &url,
-                            );
+                    if !self.is_private {
+                        if let Some(b) = browser {
+                            let active_tab_id =
+                                resolve_bound_tab_id(&self.engine, Some(b.identifier()), self.tab_id);
+                            if let Some(f) = b.main_frame() {
+                                let url = CefString::from(&f.url()).to_string();
+                                let saved_title = self
+                                    .engine
+                                    .core
+                                    .tabs
+                                    .list_windows()
+                                    .into_iter()
+                                    .find(|w| w.window_id == self.window_id)
+                                    .and_then(|w| {
+                                        w.tabs
+                                            .into_iter()
+                                            .find(|t| t.tab_id == active_tab_id)
+                                            .map(|t| t.title)
+                                    })
+                                    .filter(|t| !t.trim().is_empty())
+                                    .unwrap_or_else(|| url.clone());
+                                let _ = self.engine.core.bookmarks.add_bookmark(
+                                    self.profile_id,
+                                    None,
+                                    &saved_title,
+                                    &url,
+                                );
+                            }
                         }
                     }
-                    1
+                    // Return 0 so Chrome's native address-bar star lights up blue and shows the bookmark bubble.
+                    0
                 }
-                IDC_SHOW_HISTORY => {
-                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
-                        f.load_url(Some(&CefString::from("banyux://history")));
-                    }
-                    1
-                }
-                IDC_SHOW_BOOKMARK_MANAGER => {
-                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
-                        f.load_url(Some(&CefString::from("banyux://bookmarks")));
-                    }
-                    1
-                }
-                IDC_SHOW_DOWNLOADS => {
-                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
-                        f.load_url(Some(&CefString::from("banyux://downloads")));
-                    }
-                    1
-                }
-                IDC_OPTIONS => {
-                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
-                        f.load_url(Some(&CefString::from("banyux://settings")));
-                    }
-                    1
-                }
-                IDC_MANAGE_EXTENSIONS => {
-                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
-                        f.load_url(Some(&CefString::from("banyux://extensions")));
-                    }
-                    1
+                IDC_SHOW_HISTORY
+                | IDC_SHOW_BOOKMARK_MANAGER
+                | IDC_SHOW_DOWNLOADS
+                | IDC_OPTIONS
+                | IDC_MANAGE_EXTENSIONS => {
+                    // Return 0 so Chrome's TYPE_NORMAL window opens a fresh tab (never overwriting the
+                    // user's active webpage tab!), and `on_before_browse` -> `map_chrome_internal_redirect`
+                    // seamlessly routes chrome://history|bookmarks|downloads|settings to banyux://*.
+                    0
                 }
                 _ => 0,
             }

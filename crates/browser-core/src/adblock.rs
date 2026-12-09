@@ -7,6 +7,7 @@ use browser_storage::db::unix_timestamp_secs;
 use browser_storage::StorageWorker;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,7 +72,7 @@ fn parse_filter_lines(raw: &str, domains: &mut HashSet<String>, tokens: &mut Vec
     }
 }
 
-fn extract_lower_host(url: &str) -> Option<String> {
+fn extract_host_slice(url: &str) -> Option<&str> {
     let (_, after) = url.split_once("://")?;
     let auth_end = after.find(['/', '?', '#']).unwrap_or(after.len());
     let authority = &after[..auth_end];
@@ -80,15 +81,14 @@ fn extract_lower_host(url: &str) -> Option<String> {
         .map(|(_, hp)| hp)
         .unwrap_or(authority);
     if let Some(stripped) = host_port.strip_prefix('[') {
-        let (v6, _) = stripped.split_once(']')?;
-        return Some(format!("[{}]", v6.to_ascii_lowercase()));
+        let end_bracket = stripped.find(']')?;
+        return Some(&host_port[..=end_bracket + 1]);
     }
     let host = host_port
         .split_once(':')
         .map(|(h, _)| h)
         .unwrap_or(host_port)
-        .trim_matches('.')
-        .to_ascii_lowercase();
+        .trim_matches('.');
     if host.is_empty() {
         None
     } else {
@@ -96,19 +96,75 @@ fn extract_lower_host(url: &str) -> Option<String> {
     }
 }
 
-const MULTI_LABEL_PUBLIC_SUFFIXES: &[&str] = &[
-    "my.id", "co.id", "or.id", "ac.id", "go.id", "sch.id", "web.id", "biz.id", "desa.id", "co.uk",
-    "org.uk", "gov.uk", "ac.uk", "me.uk", "net.uk", "com.au", "net.au", "org.au", "edu.au",
-    "gov.au", "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "com.br", "org.br", "net.br", "gov.br",
-    "com.sg", "edu.sg", "org.sg", "gov.sg", "com.my", "org.my", "edu.my", "gov.my", "co.nz",
-    "org.nz", "net.nz", "co.kr", "or.kr", "co.in", "org.in", "net.in", "com.cn", "org.cn",
-    "net.cn", "com.tw", "org.tw", "com.hk", "co.za",
-];
+fn extract_lower_host(url: &str) -> Option<String> {
+    extract_host_slice(url).map(str::to_ascii_lowercase)
+}
+
+fn is_multi_label_public_suffix(last_two_labels: &str) -> bool {
+    matches!(
+        last_two_labels,
+        "my.id"
+            | "co.id"
+            | "or.id"
+            | "ac.id"
+            | "go.id"
+            | "sch.id"
+            | "web.id"
+            | "biz.id"
+            | "desa.id"
+            | "co.uk"
+            | "org.uk"
+            | "gov.uk"
+            | "ac.uk"
+            | "me.uk"
+            | "net.uk"
+            | "com.au"
+            | "net.au"
+            | "org.au"
+            | "edu.au"
+            | "gov.au"
+            | "co.jp"
+            | "ne.jp"
+            | "or.jp"
+            | "ac.jp"
+            | "go.jp"
+            | "com.br"
+            | "org.br"
+            | "net.br"
+            | "gov.br"
+            | "com.sg"
+            | "edu.sg"
+            | "org.sg"
+            | "gov.sg"
+            | "com.my"
+            | "org.my"
+            | "edu.my"
+            | "gov.my"
+            | "co.nz"
+            | "org.nz"
+            | "net.nz"
+            | "co.kr"
+            | "or.kr"
+            | "co.in"
+            | "org.in"
+            | "net.in"
+            | "com.cn"
+            | "org.cn"
+            | "net.cn"
+            | "com.tw"
+            | "org.tw"
+            | "com.hk"
+            | "co.za"
+    )
+}
 
 fn trailing_n_labels(host: &str, required_dots: usize) -> &str {
+    let bytes = host.as_bytes();
     let mut dots = 0usize;
-    for (idx, b) in host.bytes().enumerate().rev() {
-        if b == b'.' {
+    let mut idx = bytes.len();
+    while idx > 0 {
+        idx -= 1;
+        if bytes[idx] == b'.' {
             dots += 1;
             if dots == required_dots {
                 return &host[idx + 1..];
@@ -119,24 +175,26 @@ fn trailing_n_labels(host: &str, required_dots: usize) -> &str {
 }
 
 fn registrable_domain(host: &str) -> &str {
-    for &psl in MULTI_LABEL_PUBLIC_SUFFIXES {
-        if host == psl {
+    let last_two = trailing_n_labels(host, 2);
+    if is_multi_label_public_suffix(last_two) {
+        if host.len() == last_two.len() {
             return "";
         }
-        if host.len() > psl.len()
-            && host.ends_with(psl)
-            && host.as_bytes()[host.len() - psl.len() - 1] == b'.'
-        {
-            return trailing_n_labels(host, 3);
-        }
+        return trailing_n_labels(host, 3);
     }
-    trailing_n_labels(host, 2)
+    last_two
+}
+
+fn is_subdomain_of(child: &str, parent: &str) -> bool {
+    child.len() > parent.len()
+        && child.ends_with(parent)
+        && child.as_bytes()[child.len() - parent.len() - 1] == b'.'
 }
 
 fn is_same_party(req_host: &str, top_host: &str) -> bool {
     if req_host == top_host
-        || req_host.ends_with(&format!(".{top_host}"))
-        || top_host.ends_with(&format!(".{req_host}"))
+        || is_subdomain_of(req_host, top_host)
+        || is_subdomain_of(top_host, req_host)
     {
         return true;
     }
@@ -206,21 +264,32 @@ impl PrivacyAdblockService {
             return BlockDecision::Allow;
         }
 
-        let lower_url = ctx.request_url.to_ascii_lowercase();
+        let lower_url: Cow<'_, str> = if ctx.request_url.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(ctx.request_url.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(ctx.request_url)
+        };
         if !(lower_url.starts_with("https://") || lower_url.starts_with("http://")) {
             return BlockDecision::Allow;
         }
 
-        let Some(req_host) = extract_lower_host(&lower_url) else {
+        let Some(req_host) = extract_host_slice(&lower_url) else {
             return BlockDecision::Allow;
         };
-        let top_host_opt = ctx.top_level_url.and_then(extract_lower_host);
+        let top_host_opt: Option<Cow<'_, str>> = ctx.top_level_url.and_then(|u| {
+            let slice = extract_host_slice(u)?;
+            if slice.bytes().any(|b| b.is_ascii_uppercase()) {
+                Some(Cow::Owned(slice.to_ascii_lowercase()))
+            } else {
+                Some(Cow::Borrowed(slice))
+            }
+        });
 
         let guard = self.rules.read().unwrap_or_else(|e| e.into_inner());
 
-        if let Some(top_host) = &top_host_opt {
+        if let Some(top_host) = top_host_opt.as_deref() {
             // Check per-site allowlist on top-level host and its parent suffixes
-            let mut cursor = top_host.as_str();
+            let mut cursor = top_host;
             loop {
                 if guard.allowlisted_hosts.contains(cursor) {
                     return BlockDecision::Allow;
@@ -232,13 +301,13 @@ impl PrivacyAdblockService {
             }
 
             // Never break first-party scripts/styles/APIs on the user's current website
-            if is_same_party(&req_host, top_host) {
+            if is_same_party(req_host, top_host) {
                 return BlockDecision::Allow;
             }
         }
 
         // O(1) domain-suffix HashSet walk (`a.b.doubleclick.net` -> `b.doubleclick.net` -> `doubleclick.net`)
-        let mut domain_cursor = req_host.as_str();
+        let mut domain_cursor = req_host;
         loop {
             if guard.blocked_domains.contains(domain_cursor) {
                 self.blocked_count.fetch_add(1, Ordering::Relaxed);

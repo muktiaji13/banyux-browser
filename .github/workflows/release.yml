@@ -1,0 +1,73 @@
+name: Release BANYUX Browser
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-ubuntu-2404:
+    name: Build & Verify on Ubuntu 24.04 LTS (glibc 2.39)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build and Chromium runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang cmake ninja-build pkg-config curl bzip2 \
+            xvfb dbus-x11 desktop-file-utils apparmor \
+            libgtk-3-dev libnss3 libnspr4 libasound2t64 libatk1.0-0t64 \
+            libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libsecret-1-0 xdg-utils
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Fetch and verify pinned CEF 158.0.7 Linux x86_64 runtime
+        run: |
+          ./scripts/fetch-cef-runtime.sh
+
+      - name: Run fmt, Clippy, and headless Xvfb sandbox & MV3 verification gates
+        env:
+          CEF_PATH: ${{ runner.temp }}/cef_unused
+        run: |
+          export CEF_PATH="${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64"
+          export LD_LIBRARY_PATH="${PWD}/target/debug:${CEF_PATH}"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo build --bins
+          dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x800x24" cargo test --workspace
+
+      - name: Build stripped path-remapped .deb and .tar.gz release assets
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ -z "${VERSION}" || "${VERSION}" == "${GITHUB_REF_NAME}" ]]; then
+            VERSION="0.1.0"
+          fi
+          export CEF_PATH="${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64"
+          CARGO_BUILD_JOBS=2 ./scripts/build-release-assets.sh "${VERSION}"
+          sudo apt-get install -y "./dist/banyux-browser_${VERSION}_amd64.deb"
+          /usr/bin/banyux-browser --version
+          /usr/bin/banyux-browser --status-json
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/install.sh
+            dist/INSTALL.md
+            dist/SHA256SUMS
+          generate_release_notes: true

@@ -1,0 +1,28 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: banyux-browser
+Upstream-Contact: Mukutist <banyux-dev@mukutist.my.id>
+Source: https://github.com/muktiaji13/banyux-browser
+
+Files: *
+Copyright: 2026 Mukutist <banyux-dev@mukutist.my.id>
+License: GPL-3.0-or-later
+
+Files: usr/lib/banyux-browser/libcef.so
+       usr/lib/banyux-browser/*.pak
+       usr/lib/banyux-browser/icudtl.dat
+       usr/lib/banyux-browser/v8_context_snapshot.bin
+       usr/lib/banyux-browser/locales/*
+       usr/lib/banyux-browser/CREDITS.html
+Copyright: 2008-2026 Marshall A. Greenblatt, The Chromium Authors, and third-party contributors
+License: BSD-3-Clause-and-Chromium-Third-Party
+ The Chromium Embedded Framework (CEF) binary distribution is governed by the
+ BSD 3-Clause license and the complete third-party notices shipped verbatim at
+ /usr/lib/banyux-browser/CREDITS.html.
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, either version 3 of the License, or (at your option) any later
+ version.
+ On Debian and Ubuntu systems, the complete text of the GNU General Public
+ License version 3 can be found in `/usr/share/common-licenses/GPL-3`.

@@ -1,0 +1,58 @@
+# Maintainer: Mukutist <banyux-dev@mukutist.my.id>
+pkgname=banyux-browser
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Rust-managed Chromium desktop web browser via CEF3 Chrome Runtime for BANYUX OS & Linux"
+arch=('x86_64')
+url="https://github.com/muktiaji13/banyux-browser"
+license=('GPL-3.0-or-later')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'cups'
+  'dbus'
+  'expat'
+  'glib2'
+  'gtk3'
+  'libdrm'
+  'libsecret'
+  'libx11'
+  'libxcb'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'xdg-utils'
+)
+makedepends=('cargo' 'clang' 'cmake' 'ninja' 'curl' 'bzip2')
+options=('!lto' '!debug')
+source=()
+sha256sums=()
+
+build() {
+  cd "${startdir}/../.."
+  ./scripts/fetch-cef-runtime.sh
+  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}/158.0.7/cef_linux_x86_64"
+  CEF_PATH="${_cef_dir}" \
+  CMAKE_BUILD_PARALLEL_LEVEL=1 \
+  CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
+  RUSTFLAGS="--remap-path-prefix=${PWD}=/build/banyux-browser --remap-path-prefix=${HOME}=/build/user" \
+    cargo build --release --bins
+}
+
+package() {
+  cd "${startdir}/../.."
+  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}/158.0.7/cef_linux_x86_64"
+  CEF_PATH="${_cef_dir}" ./scripts/install.sh \
+    --prefix "${pkgdir}/usr" \
+    --etc-dir "${pkgdir}/etc" \
+    --bin-dir "${PWD}/target/release" \
+    --strip-cef
+}

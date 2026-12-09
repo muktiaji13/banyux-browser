@@ -1,0 +1,24 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=BANYUX Browser
+GenericName=Web Browser
+Comment=Rust-managed Chromium desktop web browser for BANYUX OS and Linux
+Exec=banyux-browser %U
+TryExec=banyux-browser
+Icon=org.banyux.Browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=org.banyux.Browser
+Keywords=Browser;Internet;Web;BANYUX;Chromium;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=banyux-browser
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=banyux-browser --private

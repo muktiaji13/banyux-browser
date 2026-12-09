@@ -7,4 +7,5 @@ pub mod poc_smoke;
 pub mod runtime;
 pub mod sandbox_audit;
 pub mod scheme_handler;
+mod shell_icons;
 pub mod window_manager;

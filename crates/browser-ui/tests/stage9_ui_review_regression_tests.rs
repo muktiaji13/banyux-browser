@@ -245,6 +245,14 @@ fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
         html.contains("fetch(\"/api/\"") && !html.contains("fetch(\"banyux://api/\""),
         "WebUI must use same-origin fetch(\"/api/...\") to avoid Blink cross-origin Failed to fetch"
     );
+    assert!(
+        html.contains("class=\"ff-home\"")
+            && html.contains("class=\"ff-search-bar\"")
+            && html.contains("class=\"ff-shortcuts\"")
+            && html.contains("Search with DuckDuckGo or enter address")
+            && !html.contains("Quick Access"),
+        "banyux://newtab must render clean Firefox Home layout without bulky card wrappers"
+    );
     for speed_dial_url in [
         "https://www.youtube.com",
         "https://github.com",

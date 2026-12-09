@@ -36,6 +36,15 @@ impl SearchEnginePreset {
             Self::Custom => "custom",
         }
     }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Duckduckgo => "DuckDuckGo",
+            Self::Google => "Google",
+            Self::Bing => "Bing",
+            Self::Custom => "Search",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

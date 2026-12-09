@@ -112,7 +112,7 @@ pub fn render_newtab_page(
     token_opt: Option<&CapabilityToken>,
 ) -> String {
     let private_banner = if is_private {
-        "<div class=\"notice private\" role=\"status\">\
+        "<div class=\"notice private\" role=\"status\" style=\"max-width:620px;margin:0 auto 24px;text-align:left\">\
            <strong>Private Browsing Session</strong> - Local browsing history, cookies, site storage, and cache \
            are isolated in RAM and cleared once all private windows for this profile close. \
            Private browsing does not make you anonymous to websites you visit, your network administrator, or your ISP.\
@@ -121,146 +121,160 @@ pub fn render_newtab_page(
         ""
     };
 
-    let speed_dial_entries = [
-        ("YT", "YouTube", "youtube.com", "https://www.youtube.com"),
-        ("GH", "GitHub", "github.com", "https://github.com"),
+    let speed_dial_entries: &[(&str, &str, &str)] = &[
         (
-            "DD",
+            "YouTube",
+            "https://www.youtube.com",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"5\" width=\"19\" height=\"14\" rx=\"4\"/><polygon points=\"10,9 15.5,12 10,15\" fill=\"currentColor\" stroke=\"none\"/></svg>",
+        ),
+        (
+            "GitHub",
+            "https://github.com",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 18 22 12 16 6\"/><polyline points=\"8 6 2 12 8 18\"/></svg>",
+        ),
+        (
             "DuckDuckGo",
-            "duckduckgo.com",
             "https://duckduckgo.com",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><line x1=\"20\" y1=\"20\" x2=\"16.2\" y2=\"16.2\"/></svg>",
         ),
         (
-            "WK",
             "Wikipedia",
-            "wikipedia.org",
             "https://www.wikipedia.org",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><line x1=\"3.5\" y1=\"9\" x2=\"20.5\" y2=\"9\"/><line x1=\"3.5\" y1=\"15\" x2=\"20.5\" y2=\"15\"/><ellipse cx=\"12\" cy=\"12\" rx=\"4.2\" ry=\"9\"/></svg>",
         ),
         (
-            "AR",
             "ArchWiki",
-            "wiki.archlinux.org",
             "https://wiki.archlinux.org",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>",
         ),
         (
-            "EX",
             "Extensions",
             "banyux://extensions",
-            "banyux://extensions",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.7 3.7z\"/></svg>",
         ),
         (
-            "DL",
             "Downloads",
             "banyux://downloads",
-            "banyux://downloads",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg>",
         ),
-        ("ST", "Settings", "banyux://settings", "banyux://settings"),
+        (
+            "Settings",
+            "banyux://settings",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"4\" y1=\"21\" x2=\"4\" y2=\"14\"/><line x1=\"4\" y1=\"10\" x2=\"4\" y2=\"3\"/><line x1=\"12\" y1=\"21\" x2=\"12\" y2=\"12\"/><line x1=\"12\" y1=\"8\" x2=\"12\" y2=\"3\"/><line x1=\"20\" y1=\"21\" x2=\"20\" y2=\"16\"/><line x1=\"20\" y1=\"12\" x2=\"20\" y2=\"3\"/><line x1=\"1\" y1=\"14\" x2=\"7\" y2=\"14\"/><line x1=\"9\" y1=\"8\" x2=\"15\" y2=\"8\"/><line x1=\"17\" y1=\"16\" x2=\"23\" y2=\"16\"/></svg>",
+        ),
     ];
 
     let mut speed_html = String::new();
-    for (icon, name, host, href) in speed_dial_entries {
+    for (name, href, svg_icon) in speed_dial_entries {
         speed_html.push_str(&format!(
-            "<a class=\"speed-tile\" href=\"{href}\">\
-               <span class=\"speed-icon\" aria-hidden=\"true\">{icon}</span>\
-               <span class=\"speed-meta\">\
-                 <div class=\"speed-name\">{name}</div>\
-                 <div class=\"speed-host\">{host}</div>\
-               </span>\
+            "<a class=\"ff-tile\" href=\"{href}\">\
+               <span class=\"ff-tile-box\" aria-hidden=\"true\">{svg_icon}</span>\
+               <span class=\"ff-tile-label\">{name}</span>\
              </a>",
             href = html_escape(href),
-            icon = html_escape(icon),
+            svg_icon = svg_icon,
             name = html_escape(name),
-            host = html_escape(host),
         ));
     }
 
-    let mut bm_items = String::new();
-    for bm in bookmarks.iter().filter(|b| !b.is_folder).take(10) {
+    let mut bm_chips = String::new();
+    for bm in bookmarks.iter().filter(|b| !b.is_folder).take(6) {
         if let Some(url) = &bm.url {
-            bm_items.push_str(&format!(
-                "<li><a href=\"{}\">{}</a><span class=\"muted\">{}</span></li>",
-                html_escape(url),
-                html_escape(&bm.title),
-                html_escape(url)
+            bm_chips.push_str(&format!(
+                "<a class=\"ff-chip\" href=\"{url}\" title=\"{url}\">\
+                   <span class=\"ff-chip-dot\" aria-hidden=\"true\"></span>\
+                   <span>{title}</span>\
+                 </a>",
+                url = html_escape(url),
+                title = html_escape(&bm.title),
             ));
         }
     }
-    if bm_items.is_empty() {
-        bm_items.push_str(
-            "<li class=\"muted\">No bookmarks yet - click the ☆ star in the top address bar (Ctrl+D) to save any page.</li>",
-        );
-    }
-
-    let history_card = if is_private {
+    let bookmarks_sec = if bm_chips.is_empty() {
         String::new()
     } else {
-        let mut hist_items = String::new();
-        for h in recent_history.iter().take(8) {
-            hist_items.push_str(&format!(
-                "<li><a href=\"{}\">{}</a><span class=\"muted\">{} visits</span></li>",
-                html_escape(&h.url),
-                html_escape(&h.title),
-                h.visit_count
-            ));
-        }
-        if hist_items.is_empty() {
-            hist_items.push_str("<li class=\"muted\">No recent visits recorded yet.</li>");
-        }
         format!(
-            "<section class=\"card\">\
-               <div class=\"row\">\
-                 <h2 style=\"margin:0;flex:1\">Recently Visited</h2>\
-                 <a class=\"btn\" href=\"banyux://history\">All History</a>\
+            "<section class=\"ff-recent-sec\">\
+               <div class=\"ff-sec-head\">\
+                 <h2 class=\"ff-sec-title\">Saved Bookmarks</h2>\
+                 <a class=\"ff-sec-link\" href=\"banyux://bookmarks\">Manage</a>\
                </div>\
-               <ul class=\"clean-list\">{hist_items}</ul>\
+               <div class=\"ff-chip-grid\">{bm_chips}</div>\
              </section>"
         )
     };
 
-    let shield_label = if cfg.adblock_enabled {
-        "Ad & Tracker Shield: Active"
+    let recent_sec = if is_private {
+        String::new()
     } else {
-        "Ad & Tracker Shield: Off"
-    };
-    let https_label = if cfg.https_first {
-        "HTTPS-First: Enabled"
-    } else {
-        "HTTPS-First: Standard"
+        let mut hist_chips = String::new();
+        for h in recent_history.iter().take(6) {
+            let label = if h.title.trim().is_empty() {
+                h.url.as_str()
+            } else {
+                h.title.trim()
+            };
+            hist_chips.push_str(&format!(
+                "<a class=\"ff-chip\" href=\"{url}\" title=\"{url}\">\
+                   <span class=\"ff-chip-dot\" aria-hidden=\"true\"></span>\
+                   <span>{label}</span>\
+                 </a>",
+                url = html_escape(&h.url),
+                label = html_escape(label),
+            ));
+        }
+        if hist_chips.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<section class=\"ff-recent-sec\">\
+                   <div class=\"ff-sec-head\">\
+                     <h2 class=\"ff-sec-title\">Recent Activity</h2>\
+                     <a class=\"ff-sec-link\" href=\"banyux://history\">View all</a>\
+                   </div>\
+                   <div class=\"ff-chip-grid\">{hist_chips}</div>\
+                 </section>"
+            )
+        }
     };
 
+    let mode_tag = if is_private {
+        "<span class=\"ff-brand-tag\">Private</span>"
+    } else {
+        ""
+    };
+
+    let brand_svg = "<svg class=\"ff-brand-mark\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\
+      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"16\" fill=\"#0E1A2F\" stroke=\"#0EA5E9\" stroke-width=\"3\"/>\
+      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#38BDF8\" stroke-width=\"3.2\"/>\
+      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+    </svg>";
+
+    let search_svg = "<svg class=\"ff-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><line x1=\"20\" y1=\"20\" x2=\"16.2\" y2=\"16.2\"/></svg>";
+    let arrow_svg = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"/><polyline points=\"13 6 19 12 13 18\"/></svg>";
+
+    let engine_display = cfg.default_search_engine.display_name();
+
     let body = format!(
-        "{private_banner}\
-         <section class=\"hero-newtab\">\
-           <h1 class=\"hero-title\">BANYUX Browser</h1>\
-           <p class=\"hero-sub\">Fast, private Chromium-powered desktop browsing for BANYUX OS &amp; Linux</p>\
-           <form id=\"omnibox-form\" class=\"omnibox-pill\">\
-             <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter address (e.g. youtube.com)\" autofocus aria-label=\"Address or search query\">\
-             <button type=\"submit\" class=\"primary\">Go</button>\
-           </form>\
-           <div class=\"badge-row\">\
-             <span class=\"badge\">Search: {engine}</span>\
-             <span class=\"badge\">{shield_label}</span>\
-             <span class=\"badge\">{https_label}</span>\
+        "<div class=\"ff-home\">\
+           {private_banner}\
+           <div class=\"ff-brand\">\
+             {brand_svg}\
+             <span class=\"ff-brand-word\">BANYUX</span>\
+             {mode_tag}\
            </div>\
+           <form id=\"omnibox-form\" class=\"ff-search-bar\">\
+             {search_svg}\
+             <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter address\" autofocus aria-label=\"Address or search query\">\
+             <button type=\"submit\" class=\"ff-search-submit\" aria-label=\"Go\">{arrow_svg}</button>\
+           </form>\
            <p id=\"omnibox-msg\" class=\"muted\" style=\"margin:10px 0 0\"></p>\
-         </section>\
-         <section class=\"card\">\
-           <h2>Quick Access</h2>\
-           <div class=\"speed-grid\">{speed_html}</div>\
-         </section>\
-         <div class=\"split-grid\">\
-           <section class=\"card\">\
-             <div class=\"row\">\
-               <h2 style=\"margin:0;flex:1\">Bookmarks</h2>\
-               <a class=\"btn\" href=\"banyux://bookmarks\">Manage</a>\
-             </div>\
-             <ul class=\"clean-list\">{bm_items}</ul>\
-           </section>\
-           {history_card}\
+           <div class=\"ff-shortcuts\">{speed_html}</div>\
+           {bookmarks_sec}\
+           {recent_sec}\
          </div>",
-        engine = html_escape(cfg.default_search_engine.as_str()),
-        shield_label = html_escape(shield_label),
-        https_label = html_escape(https_label),
+        engine = html_escape(engine_display),
     );
 
     let script = r#"

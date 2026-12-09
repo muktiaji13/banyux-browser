@@ -6,6 +6,7 @@ members = [
     "crates/browser-core",
     "crates/browser-engine",
     "crates/browser-storage",
+    "crates/browser-ui",
 ]
 
 [workspace.package]

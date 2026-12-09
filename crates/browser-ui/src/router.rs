@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mukutist
+
+use crate::csrf::{
+    generate_csp_nonce, is_trusted_banyux_origin, verify_banyux_api_request, CapabilityToken,
+};
+use crate::pages;
+use browser_common::config::{AppConfig, CustomSearchEngine, SearchEnginePreset, ThemeMode};
+use browser_common::error::BrowserError;
+use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
+use browser_core::BrowserCore;
+use serde::Deserialize;
+
+#[derive(Debug, Clone)]
+pub struct UiRequest {
+    pub method: String,
+    pub url: String,
+    pub profile_id: i64,
+    pub is_private: bool,
+    pub frame_origin: Option<String>,
+    pub referrer: Option<String>,
+    pub x_banyux_token: Option<String>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiResponse {
+    pub status_code: u16,
+    pub status_text: &'static str,
+    pub mime_type: &'static str,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl UiResponse {
+    pub fn html_ok(nonce: &str, html: String) -> Self {
+        let csp = format!(
+            "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; connect-src banyux://api; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        );
+        Self {
+            status_code: 200,
+            status_text: "OK",
+            mime_type: "text/html",
+            headers: vec![
+                ("Content-Security-Policy".to_string(), csp),
+                ("X-Frame-Options".to_string(), "DENY".to_string()),
+                ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Cache-Control".to_string(), "no-store".to_string()),
+            ],
+            body: html.into_bytes(),
+        }
+    }
+
+    pub fn json_ok<T: serde::Serialize>(payload: &T) -> Self {
+        let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{\"ok\":true}".to_vec());
+        Self {
+            status_code: 200,
+            status_text: "OK",
+            mime_type: "application/json",
+            headers: vec![
+                ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Cache-Control".to_string(), "no-store".to_string()),
+            ],
+            body,
+        }
+    }
+
+    pub fn json_error(status_code: u16, status_text: &'static str, message: &str) -> Self {
+        let body = serde_json::to_vec(&serde_json::json!({
+            "ok": false,
+            "error": message,
+        }))
+        .unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+        Self {
+            status_code,
+            status_text,
+            mime_type: "application/json",
+            headers: vec![
+                ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Cache-Control".to_string(), "no-store".to_string()),
+            ],
+            body,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct WebUiRouter {
+    core: BrowserCore,
+    token: CapabilityToken,
+}
+
+#[derive(Deserialize)]
+struct OmniboxResolvePayload {
+    input: String,
+}
+
+#[derive(Deserialize)]
+struct BookmarkAddPayload {
+    parent_id: Option<i64>,
+    title: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct BookmarkFolderPayload {
+    parent_id: Option<i64>,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct IdPayload {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct ProfileCreatePayload {
+    slug: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ProfileDeletePayload {
+    slug: String,
+}
+
+#[derive(Deserialize)]
+struct SettingsUpdatePayload {
+    homepage: String,
+    default_profile: String,
+    default_search_engine: SearchEnginePreset,
+    #[serde(default)]
+    custom_search_engine: Option<CustomSearchEngine>,
+    https_first: bool,
+    theme: ThemeMode,
+    adblock_enabled: bool,
+    restore_previous_session: bool,
+}
+
+fn parse_banyux_url(raw: &str) -> Option<(String, String, String)> {
+    let without_frag = raw.split_once('#').map(|(b, _)| b).unwrap_or(raw);
+    let after = without_frag
+        .strip_prefix("banyux://")
+        .or_else(|| without_frag.strip_prefix("BANYUX://"))?;
+    let (host_and_path, query) = match after.split_once('?') {
+        Some((hp, q)) => (hp, q),
+        None => (after, ""),
+    };
+    let (host, path) = match host_and_path.split_once('/') {
+        Some((h, p)) => (h.to_ascii_lowercase(), p.trim_matches('/').to_string()),
+        None => (host_and_path.to_ascii_lowercase(), String::new()),
+    };
+    Some((host, path, query.to_string()))
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == key {
+            return Some(percent_decode_simple(v));
+        }
+    }
+    None
+}
+
+fn percent_decode_simple(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' && idx + 2 < bytes.len() {
+            let hi = (bytes[idx + 1] as char).to_digit(16);
+            let lo = (bytes[idx + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                idx += 3;
+                continue;
+            }
+        } else if bytes[idx] == b'+' {
+            out.push(b' ');
+            idx += 1;
+            continue;
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl WebUiRouter {
+    pub fn new(core: BrowserCore, token: CapabilityToken) -> Self {
+        Self { core, token }
+    }
+
+    pub fn capability_token(&self) -> &CapabilityToken {
+        &self.token
+    }
+
+    pub fn handle(&self, req: UiRequest) -> UiResponse {
+        let Some((host, path, query)) = parse_banyux_url(&req.url) else {
+            return UiResponse::json_error(400, "Bad Request", "Malformed banyux:// URL");
+        };
+
+        if host == "api" {
+            return self.handle_api(&path, req);
+        }
+
+        if !req.method.eq_ignore_ascii_case("GET") {
+            return UiResponse::json_error(405, "Method Not Allowed", "Only GET allowed on pages");
+        }
+
+        // Never embed X-Banyux-Token if an untrusted foreign frame ever attempted to embed us
+        let allow_token_embed = match req.frame_origin.as_deref() {
+            Some(fo) if !fo.trim().is_empty() => is_trusted_banyux_origin(fo),
+            _ => true,
+        };
+        if !allow_token_embed {
+            return UiResponse::json_error(
+                403,
+                "Forbidden",
+                "Framing banyux:// pages is forbidden",
+            );
+        }
+        let tok_opt = Some(&self.token);
+        let nonce = generate_csp_nonce();
+        let cfg = self.core.config();
+
+        match host.as_str() {
+            "newtab" => {
+                let is_priv =
+                    req.is_private || query_param(&query, "mode").as_deref() == Some("private");
+                let bms = self
+                    .core
+                    .bookmarks
+                    .list_all(req.profile_id)
+                    .unwrap_or_default();
+                let hist = if is_priv {
+                    Vec::new()
+                } else {
+                    self.core
+                        .history
+                        .list_recent(req.profile_id, 8)
+                        .unwrap_or_default()
+                };
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_newtab_page(&cfg, is_priv, &bms, &hist, &nonce, tok_opt),
+                )
+            }
+            "bookmarks" => {
+                let bms = self
+                    .core
+                    .bookmarks
+                    .list_all(req.profile_id)
+                    .unwrap_or_default();
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_bookmarks_page(&cfg, &bms, &nonce, tok_opt),
+                )
+            }
+            "history" => {
+                let entries = if req.is_private {
+                    Vec::new()
+                } else {
+                    self.core
+                        .history
+                        .list_recent(req.profile_id, 200)
+                        .unwrap_or_default()
+                };
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_history_page(&cfg, &entries, &nonce, tok_opt),
+                )
+            }
+            "profiles" => {
+                let list = self.core.profiles.list_profiles().unwrap_or_default();
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_profiles_page(&cfg, req.profile_id, &list, &nonce, tok_opt),
+                )
+            }
+            "settings" => {
+                UiResponse::html_ok(&nonce, pages::render_settings_page(&cfg, &nonce, tok_opt))
+            }
+            "crash" => {
+                let target = query_param(&query, "url");
+                let reason = query_param(&query, "reason");
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_crash_page(&cfg, target.as_deref(), reason.as_deref(), &nonce),
+                )
+            }
+            "downloads" | "privacy" | "extensions" | "diagnostics" => UiResponse::html_ok(
+                &nonce,
+                pages::render_placeholder_stage_page(
+                    &host,
+                    &host.to_ascii_uppercase(),
+                    "Internal BANYUX surface active.",
+                    &cfg,
+                    &nonce,
+                    tok_opt,
+                ),
+            ),
+            _ => UiResponse::json_error(404, "Not Found", "Unknown banyux:// internal page"),
+        }
+    }
+
+    fn handle_api(&self, path: &str, req: UiRequest) -> UiResponse {
+        if verify_banyux_api_request(
+            &req.method,
+            &req.url,
+            req.frame_origin.as_deref(),
+            req.referrer.as_deref(),
+            req.x_banyux_token.as_deref(),
+            &self.token,
+        )
+        .is_err()
+        {
+            return UiResponse::json_error(
+                403,
+                "Forbidden",
+                "Rejected by BANYUX capability-token and origin policy",
+            );
+        }
+
+        match self.dispatch_authenticated_api(path, &req) {
+            Ok(resp) => resp,
+            Err(BrowserError::CsrfRejected) => {
+                UiResponse::json_error(403, "Forbidden", "CSRF verification failed")
+            }
+            Err(err) => UiResponse::json_error(400, "Bad Request", &err.to_string()),
+        }
+    }
+
+    fn dispatch_authenticated_api(
+        &self,
+        path: &str,
+        req: &UiRequest,
+    ) -> Result<UiResponse, BrowserError> {
+        match path {
+            "omnibox/resolve" => {
+                let payload: OmniboxResolvePayload = parse_json(&req.body)?;
+                let cfg = self.core.config();
+                match classify_omnibox_input(&payload.input, &cfg) {
+                    OmniboxResolution::NavigateUrl(target_url) => {
+                        Ok(UiResponse::json_ok(&serde_json::json!({
+                            "ok": true,
+                            "kind": "url",
+                            "target_url": target_url
+                        })))
+                    }
+                    OmniboxResolution::SearchQuery { query, target_url } => {
+                        Ok(UiResponse::json_ok(&serde_json::json!({
+                            "ok": true,
+                            "kind": "search",
+                            "query": query,
+                            "target_url": target_url
+                        })))
+                    }
+                    OmniboxResolution::BlockedScheme(scheme) => {
+                        Err(BrowserError::ForbiddenProtocol(scheme))
+                    }
+                }
+            }
+            "bookmarks/list" => {
+                let items = self.core.bookmarks.list_all(req.profile_id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "items": items }),
+                ))
+            }
+            "bookmarks/add" => {
+                let payload: BookmarkAddPayload = parse_json(&req.body)?;
+                let node = self.core.bookmarks.add_bookmark(
+                    req.profile_id,
+                    payload.parent_id,
+                    &payload.title,
+                    &payload.url,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "node": node }),
+                ))
+            }
+            "bookmarks/create-folder" => {
+                let payload: BookmarkFolderPayload = parse_json(&req.body)?;
+                let node = self.core.bookmarks.create_folder(
+                    req.profile_id,
+                    payload.parent_id,
+                    &payload.title,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "node": node }),
+                ))
+            }
+            "bookmarks/remove" => {
+                let payload: IdPayload = parse_json(&req.body)?;
+                let removed = self
+                    .core
+                    .bookmarks
+                    .remove_node(req.profile_id, payload.id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "removed": removed }),
+                ))
+            }
+            "bookmarks/export-html" => {
+                let html = self.core.bookmarks.export_netscape_html(req.profile_id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "html": html }),
+                ))
+            }
+            "history/list" => {
+                let items = if req.is_private {
+                    Vec::new()
+                } else {
+                    self.core.history.list_recent(req.profile_id, 200)?
+                };
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "items": items }),
+                ))
+            }
+            "history/delete" => {
+                let payload: IdPayload = parse_json(&req.body)?;
+                let deleted = self.core.history.delete_entry(req.profile_id, payload.id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "deleted": deleted }),
+                ))
+            }
+            "history/clear" => {
+                let cleared = self.core.history.clear_all(req.profile_id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "cleared": cleared }),
+                ))
+            }
+            "profiles/list" => {
+                let items = self.core.profiles.list_profiles()?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "items": items }),
+                ))
+            }
+            "profiles/create" => {
+                let payload: ProfileCreatePayload = parse_json(&req.body)?;
+                let created = self
+                    .core
+                    .profiles
+                    .create_profile(&payload.slug, &payload.name)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "profile": created }),
+                ))
+            }
+            "profiles/delete" => {
+                let payload: ProfileDeletePayload = parse_json(&req.body)?;
+                self.core.profiles.delete_profile(&payload.slug)?;
+                Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
+            }
+            "settings/get" => {
+                let cfg = self.core.config();
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "settings": cfg }),
+                ))
+            }
+            "settings/update" => {
+                let payload: SettingsUpdatePayload = parse_json(&req.body)?;
+                let current = self.core.config();
+                let next = AppConfig {
+                    homepage: payload.homepage,
+                    default_profile: payload.default_profile,
+                    default_search_engine: payload.default_search_engine,
+                    custom_search_engine: payload.custom_search_engine,
+                    https_first: payload.https_first,
+                    theme: payload.theme,
+                    adblock_enabled: payload.adblock_enabled,
+                    restore_previous_session: payload.restore_previous_session,
+                    downloads_dir: current.downloads_dir,
+                    log_level: current.log_level,
+                };
+                let saved = self.core.update_config(next)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "settings": saved }),
+                ))
+            }
+            _ => Ok(UiResponse::json_error(
+                404,
+                "Not Found",
+                "Unknown banyux://api endpoint",
+            )),
+        }
+    }
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, BrowserError> {
+    if raw.len() > 512 * 1024 {
+        return Err(BrowserError::Io(
+            "API JSON payload exceeds 512 KiB".to_string(),
+        ));
+    }
+    serde_json::from_slice(raw)
+        .map_err(|e| BrowserError::Io(format!("Invalid JSON request payload: {e}")))
+}

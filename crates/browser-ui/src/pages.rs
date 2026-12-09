@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mukutist
+
+use crate::csrf::CapabilityToken;
+use crate::theme::{theme_attr, BANYUX_BASE_CSS};
+use browser_common::config::AppConfig;
+use browser_core::bookmarks::BookmarkNode;
+use browser_core::history::HistoryEntry;
+use browser_core::profiles::ProfileRecord;
+
+pub fn html_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 8);
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+pub fn render_shell_document(
+    active_host: &str,
+    title: &str,
+    cfg: &AppConfig,
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+    body_html: &str,
+    inline_script: &str,
+) -> String {
+    let nav_items = [
+        ("newtab", "New Tab"),
+        ("bookmarks", "Bookmarks"),
+        ("history", "History"),
+        ("downloads", "Downloads"),
+        ("extensions", "Extensions"),
+        ("privacy", "Privacy"),
+        ("profiles", "Profiles"),
+        ("settings", "Settings"),
+        ("diagnostics", "Diagnostics"),
+    ];
+
+    let mut nav_html = String::new();
+    for (host, label) in nav_items {
+        let cls = if host == active_host {
+            " class=\"active\""
+        } else {
+            ""
+        };
+        nav_html.push_str(&format!(
+            "<a href=\"banyux://{host}\"{cls}>{}</a>",
+            html_escape(label)
+        ));
+    }
+
+    let token_val = token_opt.map(|t| t.as_hex()).unwrap_or("");
+
+    format!(
+        "<!doctype html>\n\
+         <html lang=\"en\" data-theme=\"{theme}\">\n\
+         <head>\n\
+           <meta charset=\"utf-8\">\n\
+           <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+           <title>{title} — BANYUX Browser</title>\n\
+           <style nonce=\"{nonce}\">{css}</style>\n\
+         </head>\n\
+         <body>\n\
+           <header class=\"topbar\">\n\
+             <a class=\"brand\" href=\"banyux://newtab\">BANYUX Browser</a>\n\
+             <nav class=\"navlinks\" aria-label=\"Internal Browser Pages\">{nav_html}</nav>\n\
+           </header>\n\
+           <main class=\"container\">\n\
+             {body_html}\n\
+           </main>\n\
+           <script nonce=\"{nonce}\">\n\
+           (function() {{\n\
+             const BANYUX_TOKEN = \"{token_val}\";\n\
+             async function banyuxPost(path, payload) {{\n\
+               const resp = await fetch(\"banyux://api/\" + path, {{\n\
+                 method: \"POST\",\n\
+                 headers: {{\n\
+                   \"Content-Type\": \"application/json\",\n\
+                   \"X-Banyux-Token\": BANYUX_TOKEN\n\
+                 }},\n\
+                 body: JSON.stringify(payload || {{}})\n\
+               }});\n\
+               const data = await resp.json().catch(() => ({{}}));\n\
+               if (!resp.ok) {{ throw new Error(data.error || (\"HTTP \" + resp.status)); }}\n\
+               return data;\n\
+             }}\n\
+             window.__banyuxPost = banyuxPost;\n\
+             {inline_script}\n\
+           }})();\n\
+           </script>\n\
+         </body>\n\
+         </html>\n",
+        theme = theme_attr(cfg.theme),
+        title = html_escape(title),
+        nonce = html_escape(nonce),
+        css = BANYUX_BASE_CSS,
+        nav_html = nav_html,
+        body_html = body_html,
+        token_val = html_escape(token_val),
+        inline_script = inline_script,
+    )
+}
+
+pub fn render_newtab_page(
+    cfg: &AppConfig,
+    is_private: bool,
+    bookmarks: &[BookmarkNode],
+    recent_history: &[HistoryEntry],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let private_banner = if is_private {
+        "<div class=\"notice private\" role=\"status\">\
+           <strong>Private Browsing Session</strong> — Local browsing history, cookies, site storage, and cache \
+           are isolated in RAM and cleared once all private windows for this profile close. \
+           Private browsing does not make you anonymous to websites you visit, your network administrator, or your ISP.\
+         </div>"
+    } else {
+        ""
+    };
+
+    let mut bm_items = String::new();
+    for bm in bookmarks.iter().filter(|b| !b.is_folder).take(12) {
+        if let Some(url) = &bm.url {
+            bm_items.push_str(&format!(
+                "<li><a href=\"{}\">{}</a> <span class=\"muted\">({})</span></li>",
+                html_escape(url),
+                html_escape(&bm.title),
+                html_escape(url)
+            ));
+        }
+    }
+    if bm_items.is_empty() {
+        bm_items.push_str("<li class=\"muted\">No bookmarks saved in this profile yet.</li>");
+    }
+
+    let history_card = if is_private {
+        String::new()
+    } else {
+        let mut hist_items = String::new();
+        for h in recent_history.iter().take(8) {
+            hist_items.push_str(&format!(
+                "<li><a href=\"{}\">{}</a> <span class=\"muted\">({} visits)</span></li>",
+                html_escape(&h.url),
+                html_escape(&h.title),
+                h.visit_count
+            ));
+        }
+        if hist_items.is_empty() {
+            hist_items.push_str("<li class=\"muted\">No recent visits recorded yet.</li>");
+        }
+        format!("<section class=\"card\"><h2>Recently Visited</h2><ul>{hist_items}</ul></section>")
+    };
+
+    let body = format!(
+        "{private_banner}\
+         <section class=\"card\">\
+           <h1>Search or Enter Address</h1>\
+           <form id=\"omnibox-form\" class=\"row\">\
+             <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter URL\" autofocus aria-label=\"Address or search query\">\
+             <button type=\"submit\" class=\"primary\">Go</button>\
+           </form>\
+           <p id=\"omnibox-msg\" class=\"muted\"></p>\
+         </section>\
+         <section class=\"card\">\
+           <h2>Bookmarks &amp; Quick Links</h2>\
+           <ul>{bm_items}</ul>\
+         </section>\
+         {history_card}",
+        engine = html_escape(cfg.default_search_engine.as_str())
+    );
+
+    let script = r#"
+      const form = document.getElementById("omnibox-form");
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const q = document.getElementById("omnibox-q").value;
+          const msg = document.getElementById("omnibox-msg");
+          try {
+            const res = await window.__banyuxPost("omnibox/resolve", { input: q });
+            if (res.target_url) { window.location.assign(res.target_url); }
+          } catch (err) {
+            if (msg) { msg.textContent = err.message; }
+          }
+        });
+      }
+    "#;
+
+    render_shell_document("newtab", "New Tab", cfg, nonce, token_opt, &body, script)
+}
+
+pub fn render_bookmarks_page(
+    cfg: &AppConfig,
+    bookmarks: &[BookmarkNode],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let mut rows = String::new();
+    for node in bookmarks {
+        let kind = if node.is_folder { "Folder" } else { "Link" };
+        let url_cell = match &node.url {
+            Some(u) => format!("<a href=\"{}\">{}</a>", html_escape(u), html_escape(u)),
+            None => "<span class=\"muted\">—</span>".to_string(),
+        };
+        rows.push_str(&format!(
+            "<tr>\
+               <td>{}</td>\
+               <td><strong>{}</strong></td>\
+               <td>{}</td>\
+               <td><button class=\"danger bm-del\" data-id=\"{}\">Delete</button></td>\
+             </tr>",
+            kind,
+            html_escape(&node.title),
+            url_cell,
+            node.id
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str(
+            "<tr><td colspan=\"4\" class=\"muted\">No bookmarks in this profile.</td></tr>",
+        );
+    }
+
+    let body = format!(
+        "<section class=\"card\">\
+           <h1>Bookmarks</h1>\
+           <form id=\"bm-add-form\" class=\"row\">\
+             <input id=\"bm-title\" type=\"text\" placeholder=\"Title\" required aria-label=\"Bookmark title\">\
+             <input id=\"bm-url\" type=\"url\" placeholder=\"https://example.org\" required aria-label=\"Bookmark URL\">\
+             <button type=\"submit\" class=\"primary\">Add Bookmark</button>\
+           </form>\
+           <form id=\"bm-folder-form\" class=\"row\">\
+             <input id=\"bm-folder-title\" type=\"text\" placeholder=\"New Folder Name\" required aria-label=\"Folder name\">\
+             <button type=\"submit\">Create Folder</button>\
+           </form>\
+           <p id=\"bm-status\" class=\"muted\"></p>\
+         </section>\
+         <section class=\"card\">\
+           <table class=\"list\">\
+             <thead><tr><th>Type</th><th>Title</th><th>URL</th><th>Action</th></tr></thead>\
+             <tbody>{rows}</tbody>\
+           </table>\
+         </section>"
+    );
+
+    let script = r#"
+      const addForm = document.getElementById("bm-add-form");
+      if (addForm) {
+        addForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          await window.__banyuxPost("bookmarks/add", {
+            title: document.getElementById("bm-title").value,
+            url: document.getElementById("bm-url").value
+          });
+          window.location.reload();
+        });
+      }
+      const folderForm = document.getElementById("bm-folder-form");
+      if (folderForm) {
+        folderForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          await window.__banyuxPost("bookmarks/create-folder", {
+            title: document.getElementById("bm-folder-title").value
+          });
+          window.location.reload();
+        });
+      }
+      document.querySelectorAll(".bm-del").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("bookmarks/remove", { id: Number(btn.dataset.id) });
+          window.location.reload();
+        });
+      });
+    "#;
+
+    render_shell_document(
+        "bookmarks",
+        "Bookmarks",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        script,
+    )
+}
+
+pub fn render_history_page(
+    cfg: &AppConfig,
+    entries: &[HistoryEntry],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let mut rows = String::new();
+    for entry in entries {
+        rows.push_str(&format!(
+            "<tr>\
+               <td><a href=\"{}\">{}</a><div class=\"muted\">{}</div></td>\
+               <td>{}</td>\
+               <td><button class=\"danger hist-del\" data-id=\"{}\">Remove</button></td>\
+             </tr>",
+            html_escape(&entry.url),
+            html_escape(&entry.title),
+            html_escape(&entry.url),
+            entry.visit_count,
+            entry.id
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str(
+            "<tr><td colspan=\"3\" class=\"muted\">No browsing history recorded for this profile.</td></tr>",
+        );
+    }
+
+    let body = format!(
+        "<section class=\"card\">\
+           <div class=\"row\">\
+             <h1 style=\"margin:0;flex:1\">Browsing History</h1>\
+             <button id=\"hist-clear-all\" class=\"danger\">Clear All History</button>\
+           </div>\
+           <table class=\"list\">\
+             <thead><tr><th>Page</th><th>Visits</th><th>Action</th></tr></thead>\
+             <tbody>{rows}</tbody>\
+           </table>\
+         </section>"
+    );
+
+    let script = r#"
+      const clearBtn = document.getElementById("hist-clear-all");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", async () => {
+          await window.__banyuxPost("history/clear", {});
+          window.location.reload();
+        });
+      }
+      document.querySelectorAll(".hist-del").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("history/delete", { id: Number(btn.dataset.id) });
+          window.location.reload();
+        });
+      });
+    "#;
+
+    render_shell_document("history", "History", cfg, nonce, token_opt, &body, script)
+}
+
+pub fn render_profiles_page(
+    cfg: &AppConfig,
+    active_profile_id: i64,
+    profiles: &[ProfileRecord],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let mut rows = String::new();
+    for prof in profiles {
+        let badge = if prof.id == active_profile_id {
+            " <code>active</code>"
+        } else {
+            ""
+        };
+        let del_btn = if prof.slug == "default" {
+            "<span class=\"muted\">Primary</span>".to_string()
+        } else {
+            format!(
+                "<button class=\"danger prof-del\" data-slug=\"{}\">Delete</button>",
+                html_escape(&prof.slug)
+            )
+        };
+        rows.push_str(&format!(
+            "<tr>\
+               <td><strong>{}</strong>{}</td>\
+               <td><code>{}</code></td>\
+               <td class=\"muted\">{}</td>\
+               <td>{del_btn}</td>\
+             </tr>",
+            html_escape(&prof.name),
+            badge,
+            html_escape(&prof.slug),
+            html_escape(&prof.directory),
+        ));
+    }
+
+    let body = format!(
+        "<section class=\"card\">\
+           <h1>Isolated Browser Profiles</h1>\
+           <p class=\"muted\">Each profile owns an isolated Chromium request context, cookies, cache, site permissions, and SQLite data scope.</p>\
+           <form id=\"prof-create-form\" class=\"row\">\
+             <input id=\"prof-slug\" type=\"text\" placeholder=\"slug (e.g. work)\" required aria-label=\"Profile slug\">\
+             <input id=\"prof-name\" type=\"text\" placeholder=\"Display Name (e.g. Work Profile)\" required aria-label=\"Profile display name\">\
+             <button type=\"submit\" class=\"primary\">Create Profile</button>\
+           </form>\
+           <p id=\"prof-err\" class=\"muted\"></p>\
+         </section>\
+         <section class=\"card\">\
+           <table class=\"list\">\
+             <thead><tr><th>Name</th><th>Slug</th><th>Isolated Directory</th><th>Action</th></tr></thead>\
+             <tbody>{rows}</tbody>\
+           </table>\
+         </section>"
+    );
+
+    let script = r#"
+      const form = document.getElementById("prof-create-form");
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const errEl = document.getElementById("prof-err");
+          try {
+            await window.__banyuxPost("profiles/create", {
+              slug: document.getElementById("prof-slug").value,
+              name: document.getElementById("prof-name").value
+            });
+            window.location.reload();
+          } catch (err) {
+            if (errEl) { errEl.textContent = err.message; }
+          }
+        });
+      }
+      document.querySelectorAll(".prof-del").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("profiles/delete", { slug: btn.dataset.slug });
+          window.location.reload();
+        });
+      });
+    "#;
+
+    render_shell_document("profiles", "Profiles", cfg, nonce, token_opt, &body, script)
+}
+
+pub fn render_settings_page(
+    cfg: &AppConfig,
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let custom_name = cfg
+        .custom_search_engine
+        .as_ref()
+        .map(|c| c.name.as_str())
+        .unwrap_or("");
+    let custom_tpl = cfg
+        .custom_search_engine
+        .as_ref()
+        .map(|c| c.url_template.as_str())
+        .unwrap_or("");
+
+    let sel = |expected: &str, actual: &str| -> &'static str {
+        if expected == actual {
+            " selected"
+        } else {
+            ""
+        }
+    };
+    let chk = |flag: bool| -> &'static str {
+        if flag {
+            " checked"
+        } else {
+            ""
+        }
+    };
+
+    let engine_str = cfg.default_search_engine.as_str();
+    let theme_str = theme_attr(cfg.theme);
+
+    let body = format!(
+        "<section class=\"card\">\
+           <h1>Browser Settings</h1>\
+           <form id=\"settings-form\">\
+             <div class=\"row\"><label>Homepage <input id=\"st-homepage\" type=\"text\" value=\"{homepage}\"></label></div>\
+             <div class=\"row\"><label>Default Profile Slug <input id=\"st-profile\" type=\"text\" value=\"{def_prof}\"></label></div>\
+             <div class=\"row\"><label>Search Engine \
+               <select id=\"st-engine\">\
+                 <option value=\"duckduckgo\"{s_ddg}>DuckDuckGo</option>\
+                 <option value=\"google\"{s_ggl}>Google</option>\
+                 <option value=\"bing\"{s_bng}>Bing</option>\
+                 <option value=\"custom\"{s_cst}>Custom (HTTPS)</option>\
+               </select></label>\
+             </div>\
+             <div class=\"row\">\
+               <input id=\"st-cname\" type=\"text\" placeholder=\"Custom Engine Name\" value=\"{cname}\">\
+               <input id=\"st-ctpl\" type=\"text\" placeholder=\"https://example.org/search?q={{searchTerms}}\" value=\"{ctpl}\">\
+             </div>\
+             <div class=\"row\"><label>Theme \
+               <select id=\"st-theme\">\
+                 <option value=\"system\"{t_sys}>System</option>\
+                 <option value=\"dark\"{t_drk}>Dark</option>\
+                 <option value=\"light\"{t_lgt}>Light</option>\
+               </select></label>\
+             </div>\
+             <div class=\"row\"><label><input id=\"st-https\" type=\"checkbox\"{c_https}> HTTPS-First Navigation</label></div>\
+             <div class=\"row\"><label><input id=\"st-adblock\" type=\"checkbox\"{c_adb}> Built-in Ad &amp; Tracker Blocking</label></div>\
+             <div class=\"row\"><label><input id=\"st-restore\" type=\"checkbox\"{c_rst}> Restore Previous Session on Startup</label></div>\
+             <button type=\"submit\" class=\"primary\">Save Settings</button>\
+             <span id=\"st-msg\" class=\"muted\"></span>\
+           </form>\
+         </section>\
+         <section id=\"passwords\" class=\"card\">\
+           <h2>Passwords &amp; Credentials (MVP Security Policy)</h2>\
+           <div class=\"notice\">\
+             Built-in password storage is disabled in MVP until OS Secret Service / <code>libsecret</code> \
+             integration and profile key-ring auditing are complete. BANYUX Browser never stores plaintext \
+             passwords in SQLite or creates custom encryption schemes.\
+           </div>\
+         </section>",
+        homepage = html_escape(&cfg.homepage),
+        def_prof = html_escape(&cfg.default_profile),
+        s_ddg = sel("duckduckgo", engine_str),
+        s_ggl = sel("google", engine_str),
+        s_bng = sel("bing", engine_str),
+        s_cst = sel("custom", engine_str),
+        cname = html_escape(custom_name),
+        ctpl = html_escape(custom_tpl),
+        t_sys = sel("system", theme_str),
+        t_drk = sel("dark", theme_str),
+        t_lgt = sel("light", theme_str),
+        c_https = chk(cfg.https_first),
+        c_adb = chk(cfg.adblock_enabled),
+        c_rst = chk(cfg.restore_previous_session),
+    );
+
+    let script = r#"
+      const form = document.getElementById("settings-form");
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const msg = document.getElementById("st-msg");
+          const engine = document.getElementById("st-engine").value;
+          const cname = document.getElementById("st-cname").value.trim();
+          const ctpl = document.getElementById("st-ctpl").value.trim();
+          const payload = {
+            homepage: document.getElementById("st-homepage").value.trim(),
+            default_profile: document.getElementById("st-profile").value.trim(),
+            default_search_engine: engine,
+            custom_search_engine: (engine === "custom" || ctpl.length > 0)
+              ? { name: cname || "Custom", url_template: ctpl }
+              : null,
+            https_first: document.getElementById("st-https").checked,
+            theme: document.getElementById("st-theme").value,
+            adblock_enabled: document.getElementById("st-adblock").checked,
+            restore_previous_session: document.getElementById("st-restore").checked
+          };
+          try {
+            await window.__banyuxPost("settings/update", payload);
+            if (msg) { msg.textContent = "Saved."; }
+            window.location.reload();
+          } catch (err) {
+            if (msg) { msg.textContent = err.message; }
+          }
+        });
+      }
+    "#;
+
+    render_shell_document("settings", "Settings", cfg, nonce, token_opt, &body, script)
+}
+
+pub fn render_crash_page(
+    cfg: &AppConfig,
+    crashed_url: Option<&str>,
+    reason: Option<&str>,
+    nonce: &str,
+) -> String {
+    let safe_target = crashed_url
+        .filter(|u| {
+            u.starts_with("https://") || u.starts_with("http://") || u.starts_with("banyux://")
+        })
+        .unwrap_or("banyux://newtab");
+    let safe_reason = reason.unwrap_or("renderer_process_terminated");
+
+    let body = format!(
+        "<section class=\"card\">\
+           <div class=\"notice danger\">\
+             <h1>Tab Renderer Terminated</h1>\
+             <p>The sandboxed renderer subprocess for this tab exited unexpectedly (<code>{}</code>). \
+             Other tabs, profiles, and the BANYUX Browser process remain unaffected.</p>\
+           </div>\
+           <div class=\"row\">\
+             <a class=\"btn\" href=\"{}\">Reload Page</a>\
+             <a class=\"btn\" href=\"banyux://newtab\">Return to New Tab</a>\
+           </div>\
+         </section>",
+        html_escape(safe_reason),
+        html_escape(safe_target)
+    );
+
+    render_shell_document("crash", "Tab Crashed", cfg, nonce, None, &body, "")
+}
+
+pub fn render_placeholder_stage_page(
+    host: &str,
+    title: &str,
+    description: &str,
+    cfg: &AppConfig,
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let body = format!(
+        "<section class=\"card\"><h1>{}</h1><p class=\"muted\">{}</p></section>",
+        html_escape(title),
+        html_escape(description)
+    );
+    render_shell_document(host, title, cfg, nonce, token_opt, &body, "")
+}

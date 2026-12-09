@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pinned Chromium Embedded Framework (CEF) & Rust Binding Manifest for BANYUX Browser
+
+[engine]
+cef_crate_version = "158.1.0+158.0.7"
+cef_version = "158.0.7+g8900448+chromium-158.0.8127.108"
+cef_short_version = "158.0.7"
+cef_commit = "8900448"
+chromium_version = "158.0.8127.108"
+chromium_branch = "8127"
+channel = "stable"
+runtime_style = "CEF_RUNTIME_STYLE_CHROME"
+
+[distribution.linux_x86_64]
+platform = "linux64"
+distribution_kind = "minimal"
+archive_name = "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2"
+cdn_url = "https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_minimal.tar.bz2"
+archive_sha1 = "8254a68ce46a6eff19c76ad964dcab5f5d50b02d"
+archive_sha256 = "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085"
+archive_size_bytes = 339832832
+extracted_total_bytes = 1612881140
+
+[distribution.linux_x86_64.artifacts]
+libcef_so_unstripped_bytes = 1493488856
+icudtl_dat_bytes = 10824576
+icudtl_dat_sha256 = "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2"
+resources_pak_bytes = 26322500
+resources_pak_sha256 = "1eac497d3ba10e67280490ad1d2fb10aa3a9ce71341bae79e64481556c8ea204"
+v8_context_snapshot_bin_bytes = 709560
+v8_context_snapshot_bin_sha256 = "5bdabaf06c9f17cb318ed361cfbfc8cdaf9d22460f4f8e7d71dbc3b37446e64d"
+chrome_sandbox_bytes = 32080

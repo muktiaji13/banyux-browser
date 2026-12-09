@@ -28,11 +28,14 @@ use browser_common::paths::BrowserPaths;
 use browser_storage::StorageWorker;
 use std::sync::{Arc, RwLock};
 
+pub type ConfigUpdateHook = Arc<dyn Fn(&AppConfig) + Send + Sync + 'static>;
+
 #[derive(Clone)]
 pub struct BrowserCore {
     pub paths: BrowserPaths,
     pub config_store: ConfigStore,
     config_cache: Arc<RwLock<AppConfig>>,
+    on_config_updated: Arc<RwLock<Option<ConfigUpdateHook>>>,
     pub storage: StorageWorker,
     pub profiles: ProfileService,
     pub private_sessions: PrivateSessionManager,
@@ -63,7 +66,10 @@ impl BrowserCore {
         let history = HistoryService::new(storage.clone());
         let downloads = DownloadService::new(storage.clone(), private_sessions.clone());
         let permissions = PermissionService::new(storage.clone(), private_sessions.clone());
-        let adblock = PrivacyAdblockService::new(storage.clone())?;
+        let adblock = PrivacyAdblockService::with_cached_filter_path(
+            storage.clone(),
+            Some(paths.cache_dir.join("updated-blocklist.txt")),
+        )?;
         let extensions =
             ExtensionService::new(storage.clone(), paths.clone(), private_sessions.clone());
 
@@ -71,6 +77,7 @@ impl BrowserCore {
             paths,
             config_store,
             config_cache: Arc::new(RwLock::new(cfg)),
+            on_config_updated: Arc::new(RwLock::new(None)),
             storage,
             profiles,
             private_sessions,
@@ -85,6 +92,14 @@ impl BrowserCore {
         Ok((core, active_profile))
     }
 
+    pub fn set_on_config_updated_hook(&self, hook: ConfigUpdateHook) {
+        let mut guard = self
+            .on_config_updated
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(hook);
+    }
+
     pub fn config(&self) -> AppConfig {
         self.config_cache
             .read()
@@ -94,8 +109,18 @@ impl BrowserCore {
 
     pub fn update_config(&self, next: AppConfig) -> Result<AppConfig, BrowserError> {
         self.config_store.save(&next)?;
-        let mut guard = self.config_cache.write().unwrap_or_else(|e| e.into_inner());
-        *guard = next.clone();
+        {
+            let mut guard = self.config_cache.write().unwrap_or_else(|e| e.into_inner());
+            *guard = next.clone();
+        }
+        let hook_opt = self
+            .on_config_updated
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook_opt {
+            hook(&next);
+        }
         Ok(next)
     }
 

@@ -18,6 +18,34 @@ struct ResponseBuffer {
     cursor: usize,
 }
 
+pub fn resolve_effective_frame_origin(
+    is_main_frame: bool,
+    is_main_frame_navigation: bool,
+    origin_header: Option<&str>,
+    current_frame_url: Option<&str>,
+    parent_frame_url: Option<&str>,
+) -> Option<String> {
+    if let Some(orig) = origin_header {
+        let trimmed = orig.trim();
+        if !trimmed.is_empty() && trimmed != "null" {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    if !is_main_frame {
+        return parent_frame_url
+            .or(current_frame_url)
+            .map(str::to_string)
+            .or_else(|| Some("subframe://untrusted".to_string()));
+    }
+
+    if is_main_frame_navigation {
+        return None;
+    }
+
+    current_frame_url.map(str::to_string)
+}
+
 fn read_post_data_bytes(req: &Request) -> Vec<u8> {
     let Some(post_data) = req.post_data() else {
         return Vec::new();
@@ -48,7 +76,9 @@ wrap_resource_handler! {
         engine: Arc<EngineContext>,
         profile_id: i64,
         is_private: bool,
-        frame_origin: Option<String>,
+        is_main_frame: bool,
+        current_frame_url: Option<String>,
+        parent_frame_url: Option<String>,
         buf: Arc<Mutex<ResponseBuffer>>,
     }
 
@@ -85,11 +115,24 @@ wrap_resource_handler! {
 
             let origin_hdr = CefString::from("Origin");
             let origin_val = CefString::from(&req.header_by_name(Some(&origin_hdr))).to_string();
-            let effective_frame_origin = if !origin_val.is_empty() && origin_val != "null" {
-                Some(origin_val)
+            let origin_opt = if origin_val.is_empty() {
+                None
             } else {
-                self.frame_origin.clone()
+                Some(origin_val.as_str())
             };
+
+            let rt = *req.resource_type().as_ref();
+            let is_main_frame_nav = self.is_main_frame
+                && (rt == sys::cef_resource_type_t::RT_MAIN_FRAME
+                    || rt == sys::cef_resource_type_t::RT_NAVIGATION_PRELOAD_MAIN_FRAME);
+
+            let effective_frame_origin = resolve_effective_frame_origin(
+                self.is_main_frame,
+                is_main_frame_nav,
+                origin_opt,
+                self.current_frame_url.as_deref(),
+                self.parent_frame_url.as_deref(),
+            );
 
             let body = read_post_data_bytes(req);
 
@@ -213,15 +256,29 @@ wrap_scheme_handler_factory! {
                 .and_then(|b| self.engine.lookup_browser_scope(b.identifier()))
                 .unwrap_or((self.fallback_profile_id, self.fallback_is_private));
 
-            let frame_origin = frame
-                .map(|f| CefString::from(&f.url()).to_string())
-                .filter(|u| !u.is_empty());
+            let (is_main_frame, current_frame_url, parent_frame_url) = match frame {
+                Some(f) => {
+                    let is_main = f.is_main() != 0;
+                    let cur = Some(CefString::from(&f.url()).to_string()).filter(|u| !u.is_empty());
+                    let par = if !is_main {
+                        f.parent()
+                            .map(|pf| CefString::from(&pf.url()).to_string())
+                            .filter(|u| !u.is_empty())
+                    } else {
+                        None
+                    };
+                    (is_main, cur, par)
+                }
+                None => (true, None, None),
+            };
 
             Some(BanyuxResourceHandler::new(
                 self.engine.clone(),
                 profile_id,
                 is_private,
-                frame_origin,
+                is_main_frame,
+                current_frame_url,
+                parent_frame_url,
                 Arc::new(Mutex::new(ResponseBuffer {
                     response: None,
                     cursor: 0,

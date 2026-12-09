@@ -57,7 +57,10 @@ jobs:
           export CEF_PATH="${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64"
           CARGO_BUILD_JOBS=2 ./scripts/build-release-assets.sh "${VERSION}"
           sudo apt-get install -y "./dist/banyux-browser_${VERSION}_amd64.deb"
+          sudo apparmor_parser -r /etc/apparmor.d/banyux-browser || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
           /usr/bin/banyux-browser --version
+          /usr/bin/banyux-browser --doctor
           /usr/bin/banyux-browser --status-json
 
       - name: Publish GitHub Release

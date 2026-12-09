@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
-use crate::window_manager::{spawn_chrome_window, BrowserBinding, EngineContext};
-use browser_common::logging::LogLevel;
+use crate::window_manager::{spawn_chrome_window, EngineContext};
+use browser_common::fs_safe::ensure_dir_no_symlink;
+use browser_common::logging::{sanitize_url_for_log, LogLevel};
 use browser_core::adblock::{BlockDecision, ResourceContext};
 use browser_core::downloads::{spawn_xdg_open_safe, DownloadState};
-use browser_core::navigation_policy::{evaluate_main_frame_navigation, BrowseInterceptDecision};
-use browser_core::permissions::{PermissionDecision, PermissionKind};
+use browser_core::navigation_policy::{evaluate_frame_navigation, BrowseInterceptDecision};
+use browser_core::permissions::PermissionDecision;
 use cef::*;
 use std::os::raw::c_int;
 use std::path::PathBuf;
@@ -27,6 +28,25 @@ const IDC_MANAGE_EXTENSIONS: c_int = 40022;
 
 const PAGE_TRANSITION_CORE_MASK: u32 = 0xFF;
 const PAGE_TRANSITION_GENERATED: u32 = 5;
+
+fn percent_encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn resolve_bound_tab_id(engine: &EngineContext, browser_id: Option<i32>, fallback: u64) -> u64 {
+    browser_id
+        .and_then(|id| engine.lookup_binding(id))
+        .map(|b| b.tab_id)
+        .unwrap_or(fallback)
+}
 
 wrap_command_handler! {
     struct BanyuxCommandHandler {
@@ -76,20 +96,22 @@ wrap_command_handler! {
                 IDC_CLOSE_TAB => {
                     if !self.is_private {
                         if let Some(b) = browser {
+                            let active_tab_id =
+                                resolve_bound_tab_id(&self.engine, Some(b.identifier()), self.tab_id);
                             if let Some(f) = b.main_frame() {
                                 let cur_url = CefString::from(&f.url()).to_string();
                                 let _ = self.engine.core.tabs.update_tab_navigation(
                                     self.window_id,
-                                    self.tab_id,
+                                    active_tab_id,
                                     &cur_url,
                                     &cur_url,
                                     false,
                                 );
-                                let _ = self.engine.core.tabs.close_tab(self.window_id, self.tab_id);
                             }
                         }
                     }
-                    // Return 0 so Chromium's native C++ tab strip closes the active tab cleanly
+                    // Return 0 so Chromium's native C++ tab strip closes the active tab cleanly;
+                    // `on_before_close` -> `unregister_browser` records/cleans the closed tab.
                     0
                 }
                 IDC_RESTORE_TAB => {
@@ -203,38 +225,46 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             _is_redirect: c_int,
         ) -> c_int {
             let (Some(f), Some(req)) = (frame, request) else {
                 return 0;
             };
-            if f.is_main() == 0 {
-                return 0;
-            }
+            let is_main = f.is_main() != 0;
 
             let url = CefString::from(&req.url()).to_string();
             let referrer = CefString::from(&req.referrer_url()).to_string();
-            let initiator = if referrer.is_empty() {
-                let current_frame_url = CefString::from(&f.url()).to_string();
-                if current_frame_url.is_empty() {
-                    None
-                } else {
-                    Some(current_frame_url)
-                }
-            } else {
+            let initiator = if !referrer.is_empty() {
                 Some(referrer)
+            } else if !is_main {
+                f.parent()
+                    .map(|pf| CefString::from(&pf.url()).to_string())
+                    .filter(|u| !u.is_empty())
+                    .or_else(|| {
+                        browser
+                            .and_then(|b| b.main_frame())
+                            .map(|mf| CefString::from(&mf.url()).to_string())
+                            .filter(|u| !u.is_empty())
+                    })
+                    .or_else(|| {
+                        Some(CefString::from(&f.url()).to_string()).filter(|u| !u.is_empty())
+                    })
+            } else {
+                Some(CefString::from(&f.url()).to_string()).filter(|u| !u.is_empty())
             };
 
             let transition_raw = *req.transition_type().as_ref() as u32;
-            let is_generated = (transition_raw & PAGE_TRANSITION_CORE_MASK) == PAGE_TRANSITION_GENERATED;
+            let is_generated =
+                is_main && (transition_raw & PAGE_TRANSITION_CORE_MASK) == PAGE_TRANSITION_GENERATED;
             let cfg = self.engine.core.config();
 
-            match evaluate_main_frame_navigation(
+            match evaluate_frame_navigation(
                 &url,
+                is_main,
                 is_generated,
                 initiator.as_deref(),
                 self.profile_id,
@@ -244,26 +274,72 @@ wrap_request_handler! {
             ) {
                 BrowseInterceptDecision::Allow => 0,
                 BrowseInterceptDecision::RedirectInternal(target) => {
-                    f.load_url(Some(&CefString::from(target.as_str())));
+                    if is_main {
+                        f.load_url(Some(&CefString::from(target.as_str())));
+                    }
                     1
                 }
                 BrowseInterceptDecision::LaunchApprovedExternalProtocol { uri, .. } => {
                     let _ = Command::new("xdg-open").arg(&uri).spawn();
                     1
                 }
-                BrowseInterceptDecision::RequireExternalProtocolConfirmation { scheme, origin, .. } => {
+                BrowseInterceptDecision::RequireExternalProtocolConfirmation {
+                    scheme,
+                    origin,
+                    ..
+                } => {
                     let _ = self.engine.app_logger.log(
                         LogLevel::Warn,
                         "protocol",
                         &format!("Blocked unconfirmed external protocol '{scheme}:' from {origin}"),
                     );
+                    if !is_main {
+                        self.engine.record_event(&format!(
+                            "SUBFRAME_NAV_BLOCKED:protocol:{scheme}"
+                        ));
+                    } else if user_gesture != 0 {
+                        let confirm_url = format!(
+                            "banyux://privacy?confirm_protocol={}&origin={}",
+                            percent_encode_query_component(&scheme),
+                            percent_encode_query_component(&origin)
+                        );
+                        f.load_url(Some(&CefString::from(confirm_url.as_str())));
+                    }
                     1
                 }
                 BrowseInterceptDecision::BlockNavigation(reason) => {
                     let _ = self.engine.app_logger.log(LogLevel::Warn, "nav", &reason);
+                    if !is_main {
+                        self.engine
+                            .record_event(&format!("SUBFRAME_NAV_BLOCKED:{reason}"));
+                    }
                     1
                 }
             }
+        }
+
+        fn on_certificate_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            cert_error: Errorcode,
+            request_url: Option<&CefString>,
+            _ssl_info: Option<&mut Sslinfo>,
+            _callback: Option<&mut Callback>,
+        ) -> c_int {
+            let code = *cert_error.as_ref() as i32;
+            let raw_url = request_url.map(|u| u.to_string()).unwrap_or_default();
+            let safe_url = sanitize_url_for_log(&raw_url);
+            let _ = self.engine.app_logger.log(
+                LogLevel::Warn,
+                "tls",
+                &format!(
+                    "Blocked invalid TLS certificate (err={code}) for {safe_url}; certificate verification is never bypassed"
+                ),
+            );
+            self.engine
+                .record_event(&format!("CERT_ERROR_BLOCKED:{code}"));
+            // Return 0 (false) without calling `callback.cont()` so CEF cancels immediately.
+            0
         }
 
         fn resource_request_handler(
@@ -302,17 +378,19 @@ wrap_request_handler! {
             error_code: c_int,
             _error_string: Option<&CefString>,
         ) {
+            let b_id = browser.as_ref().map(|b| b.identifier());
+            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
             let _ = self
                 .engine
                 .core
                 .tabs
-                .mark_tab_crashed(self.window_id, self.tab_id, true);
+                .mark_tab_crashed(self.window_id, active_tab_id, true);
             let _ = self.engine.crash_logger.log(
                 LogLevel::Error,
                 "renderer",
                 &format!(
-                    "Sandboxed renderer process terminated (window={}, tab={}, code={error_code}); main browser isolated",
-                    self.window_id, self.tab_id
+                    "Sandboxed renderer process terminated (window={}, tab={active_tab_id}, code={error_code}); main browser isolated",
+                    self.window_id
                 ),
             );
             if let Some(f) = browser.and_then(|b| b.main_frame()) {
@@ -338,6 +416,19 @@ wrap_download_handler! {
             _url: Option<&CefString>,
             _request_method: Option<&CefString>,
         ) -> c_int {
+            let cfg = self.engine.core.config();
+            let dl_dir = cfg
+                .downloads_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.engine.core.paths.default_downloads_dir.clone());
+            if let Err(err) = ensure_dir_no_symlink(&dl_dir, 0o700) {
+                let _ = self
+                    .engine
+                    .app_logger
+                    .log(LogLevel::Error, "download", &err.to_string());
+                self.engine.record_event("DOWNLOAD_BLOCKED_SAFE");
+                return 0;
+            }
             1
         }
 
@@ -387,7 +478,16 @@ wrap_download_handler! {
                         .engine
                         .app_logger
                         .log(LogLevel::Error, "download", &err.to_string());
-                    0
+                    {
+                        let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard
+                            .rejected_cef_downloads
+                            .insert((self.is_private, cef_id));
+                    }
+                    self.engine.record_event("DOWNLOAD_BLOCKED_SAFE");
+                    // In Chrome style, returning 1 (true) without invoking `cb.cont(...)`
+                    // suppresses Chrome's default Save-As fallback and aborts the download cleanly.
+                    1
                 }
             }
         }
@@ -402,23 +502,30 @@ wrap_download_handler! {
                 return;
             };
             let cef_id = item.id();
-            let mapped_id_opt = {
+            let (mapped_id_opt, was_rejected) = {
                 let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                guard
-                    .download_id_map
-                    .get(&(self.is_private, cef_id))
-                    .copied()
+                (
+                    guard
+                        .download_id_map
+                        .get(&(self.is_private, cef_id))
+                        .copied(),
+                    guard
+                        .rejected_cef_downloads
+                        .contains(&(self.is_private, cef_id)),
+                )
             };
+
+            if was_rejected {
+                if let Some(cb) = callback {
+                    cb.cancel();
+                }
+                return;
+            }
+            // Note: CEF may invoke `OnDownloadUpdated` once BEFORE `OnBeforeDownload` assigns
+            // `download_id_map`; simply ignore pre-registration updates without canceling.
             let Some(rec_id) = mapped_id_opt else {
                 return;
             };
-
-            if let Some(cb) = callback.cloned() {
-                let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                guard
-                    .download_callbacks
-                    .insert((self.is_private, rec_id), cb);
-            }
 
             let state = if item.is_complete() != 0 {
                 DownloadState::Completed
@@ -429,6 +536,18 @@ wrap_download_handler! {
             } else {
                 DownloadState::InProgress
             };
+
+            {
+                let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.is_terminal() {
+                    guard.download_callbacks.remove(&(self.is_private, rec_id));
+                    guard.download_id_map.remove(&(self.is_private, cef_id));
+                } else if let Some(cb) = callback.cloned() {
+                    guard
+                        .download_callbacks
+                        .insert((self.is_private, rec_id), cb);
+                }
+            }
 
             let _ = self.engine.core.downloads.update_progress(
                 self.profile_id,
@@ -467,13 +586,17 @@ wrap_permission_handler! {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
 
-            let decision = self.engine.core.permissions.evaluate_permission(
-                self.profile_id,
-                self.is_private,
-                &origin,
-                &PermissionKind::Camera,
-                true,
-            );
+            let decision = self
+                .engine
+                .core
+                .permissions
+                .evaluate_cef_media_permission_mask(
+                    self.profile_id,
+                    self.is_private,
+                    &origin,
+                    requested_permissions,
+                    true,
+                );
             match decision {
                 PermissionDecision::Allow => {
                     cb.cont(requested_permissions);
@@ -492,7 +615,7 @@ wrap_permission_handler! {
             _browser: Option<&mut Browser>,
             _prompt_id: u64,
             requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
+            requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> c_int {
             let Some(cb) = callback else {
@@ -502,13 +625,17 @@ wrap_permission_handler! {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
 
-            let decision = self.engine.core.permissions.evaluate_permission(
-                self.profile_id,
-                self.is_private,
-                &origin,
-                &PermissionKind::Notifications,
-                true,
-            );
+            let decision = self
+                .engine
+                .core
+                .permissions
+                .evaluate_cef_permission_prompt_mask(
+                    self.profile_id,
+                    self.is_private,
+                    &origin,
+                    requested_permissions,
+                    true,
+                );
             match decision {
                 PermissionDecision::Allow => {
                     cb.cont(PermissionRequestResult::ACCEPT);
@@ -534,13 +661,15 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title_str = title.map(|t| t.to_string()).unwrap_or_default();
+            let b_id = browser.as_ref().map(|b| b.identifier());
+            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
             let url_str = browser
                 .and_then(|b| b.main_frame())
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_default();
             let _ = self.engine.core.tabs.update_tab_navigation(
                 self.window_id,
-                self.tab_id,
+                active_tab_id,
                 &url_str,
                 &title_str,
                 false,
@@ -578,7 +707,7 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_load_end(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             http_status_code: c_int,
         ) {
@@ -588,10 +717,12 @@ wrap_load_handler! {
             if f.is_main() == 0 {
                 return;
             }
+            let b_id = browser.as_ref().map(|b| b.identifier());
+            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
             let url = CefString::from(&f.url()).to_string();
             let _ = self.engine.core.tabs.update_tab_navigation(
                 self.window_id,
-                self.tab_id,
+                active_tab_id,
                 &url,
                 &url,
                 false,
@@ -642,17 +773,12 @@ wrap_life_span_handler! {
             let Some(b) = browser.cloned() else {
                 return;
             };
-            let id = b.identifier();
-            let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.browsers.insert(
-                id,
-                BrowserBinding {
-                    browser: b,
-                    window_id: self.window_id,
-                    tab_id: self.tab_id,
-                    profile_id: self.profile_id,
-                    is_private: self.is_private,
-                },
+            let _ = self.engine.register_browser(
+                b,
+                self.window_id,
+                self.tab_id,
+                self.profile_id,
+                self.is_private,
             );
         }
 

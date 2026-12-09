@@ -44,17 +44,67 @@ fn read_sysctl_u64(path: &str) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
 }
 
-fn detect_apparmor_userns_mediation() -> bool {
-    if let Ok(attr) = fs::read_to_string("/proc/self/attr/apparmor/current") {
+pub fn evaluate_apparmor_mediation_for_exe(
+    self_attr_current: Option<&str>,
+    exe_path: Option<&Path>,
+    loaded_profiles_text: Option<&str>,
+    profile_file_exists: bool,
+) -> bool {
+    // 1. If the running process itself is actively under an AppArmor profile
+    // (e.g. `banyux_browser (unconfined)`), the kernel has granted its `userns,` rule.
+    if let Some(attr) = self_attr_current {
         let trimmed = attr.trim();
         if !trimmed.is_empty() && trimmed != "unconfined" {
             return true;
         }
     }
-    if Path::new("/etc/apparmor.d/banyux-browser").is_file() {
-        return true;
+
+    let Some(exe) = exe_path else {
+        return false;
+    };
+    let file_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+
+    // 2. If `banyux-browser-bin` or `banyux-browser-helper` itself is executing and its
+    // `/proc/self/attr/apparmor/current` is still `"unconfined"`, then either the AppArmor
+    // profile was never loaded into the kernel or this is an unconfined binary path outside
+    // `/usr/lib/banyux-browser/`. Fail closed rather than trusting file existence on disk.
+    if matches!(file_name, "banyux-browser-bin" | "banyux-browser-helper") {
+        return false;
     }
-    false
+
+    // 3. When the `/usr/bin/banyux-browser` CLI dispatcher probes preflight (`--doctor` /
+    // `--status-json`), verify it is the installed `/usr/bin/banyux-browser` path paired
+    // with `/etc/apparmor.d/banyux-browser`, and check `/sys/kernel/security/apparmor/profiles`
+    // whenever readable.
+    if exe != Path::new("/usr/bin/banyux-browser") || !profile_file_exists {
+        return false;
+    }
+
+    if let Some(profiles_txt) = loaded_profiles_text {
+        let has_main = profiles_txt
+            .lines()
+            .any(|l| l.trim_start().starts_with("banyux_browser "));
+        let has_helper = profiles_txt
+            .lines()
+            .any(|l| l.trim_start().starts_with("banyux_browser_helper "));
+        return has_main && has_helper;
+    }
+
+    true
+}
+
+fn detect_apparmor_userns_mediation() -> bool {
+    let self_attr = fs::read_to_string("/proc/self/attr/apparmor/current").ok();
+    let exe = std::env::current_exe().ok();
+    let loaded_profiles = fs::read_to_string("/sys/kernel/security/apparmor/profiles").ok();
+    let profile_exists = Path::new("/etc/apparmor.d/banyux-browser").is_file();
+
+    evaluate_apparmor_mediation_for_exe(
+        self_attr.as_deref(),
+        exe.as_deref(),
+        loaded_profiles.as_deref(),
+        profile_exists,
+    )
 }
 
 pub fn current_effective_uid() -> u32 {
@@ -85,7 +135,7 @@ pub fn verify_not_root_and_linux_sandbox(
     if inputs.apparmor_restrict_unprivileged_userns == Some(1) && !inputs.apparmor_userns_permitted
     {
         return Err(BrowserError::SandboxUnavailable(
-            "Ubuntu/BANYUX AppArmor restricts unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`) and `/etc/apparmor.d/banyux-browser` is not active. Install `/etc/apparmor.d/banyux-browser` and run `sudo apparmor_parser -r /etc/apparmor.d/banyux-browser`.".to_string(),
+            "Ubuntu/BANYUX AppArmor restricts unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`) and `/etc/apparmor.d/banyux-browser` is not active for this executable. Install `/etc/apparmor.d/banyux-browser` under `/usr/lib/banyux-browser/` and run `sudo apparmor_parser -r /etc/apparmor.d/banyux-browser`.".to_string(),
         ));
     }
 

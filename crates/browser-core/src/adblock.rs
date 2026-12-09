@@ -2,13 +2,13 @@
 // Copyright (C) 2026 Mukutist
 
 use browser_common::error::BrowserError;
-use browser_common::fs_safe::write_atomic_no_follow;
+use browser_common::fs_safe::{read_text_no_follow, write_atomic_no_follow};
 use browser_storage::db::unix_timestamp_secs;
 use browser_storage::StorageWorker;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -96,17 +96,41 @@ fn extract_lower_host(url: &str) -> Option<String> {
     }
 }
 
-fn registrable_base_approx(host: &str) -> &str {
+const MULTI_LABEL_PUBLIC_SUFFIXES: &[&str] = &[
+    "my.id", "co.id", "or.id", "ac.id", "go.id", "sch.id", "web.id", "biz.id", "desa.id", "co.uk",
+    "org.uk", "gov.uk", "ac.uk", "me.uk", "net.uk", "com.au", "net.au", "org.au", "edu.au",
+    "gov.au", "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "com.br", "org.br", "net.br", "gov.br",
+    "com.sg", "edu.sg", "org.sg", "gov.sg", "com.my", "org.my", "edu.my", "gov.my", "co.nz",
+    "org.nz", "net.nz", "co.kr", "or.kr", "co.in", "org.in", "net.in", "com.cn", "org.cn",
+    "net.cn", "com.tw", "org.tw", "com.hk", "co.za",
+];
+
+fn trailing_n_labels(host: &str, required_dots: usize) -> &str {
     let mut dots = 0usize;
     for (idx, b) in host.bytes().enumerate().rev() {
         if b == b'.' {
             dots += 1;
-            if dots == 2 {
+            if dots == required_dots {
                 return &host[idx + 1..];
             }
         }
     }
     host
+}
+
+fn registrable_domain(host: &str) -> &str {
+    for &psl in MULTI_LABEL_PUBLIC_SUFFIXES {
+        if host == psl {
+            return "";
+        }
+        if host.len() > psl.len()
+            && host.ends_with(psl)
+            && host.as_bytes()[host.len() - psl.len() - 1] == b'.'
+        {
+            return trailing_n_labels(host, 3);
+        }
+    }
+    trailing_n_labels(host, 2)
 }
 
 fn is_same_party(req_host: &str, top_host: &str) -> bool {
@@ -116,14 +140,33 @@ fn is_same_party(req_host: &str, top_host: &str) -> bool {
     {
         return true;
     }
-    registrable_base_approx(req_host) == registrable_base_approx(top_host)
+    let req_reg = registrable_domain(req_host);
+    let top_reg = registrable_domain(top_host);
+    !req_reg.is_empty() && req_reg == top_reg
 }
 
 impl PrivacyAdblockService {
     pub fn new(storage: StorageWorker) -> Result<Self, BrowserError> {
+        Self::with_cached_filter_path(storage, None)
+    }
+
+    pub fn with_cached_filter_path(
+        storage: StorageWorker,
+        cached_filter_path: Option<PathBuf>,
+    ) -> Result<Self, BrowserError> {
         let mut domains = HashSet::new();
         let mut tokens = Vec::new();
         parse_filter_lines(DEFAULT_BLOCKLIST_TXT, &mut domains, &mut tokens);
+
+        if let Some(cache_file) = cached_filter_path.as_deref() {
+            if let Ok(meta) = std::fs::symlink_metadata(cache_file) {
+                if meta.file_type().is_file() {
+                    if let Ok(extra_txt) = read_text_no_follow(cache_file, 2 * 1024 * 1024) {
+                        parse_filter_lines(&extra_txt, &mut domains, &mut tokens);
+                    }
+                }
+            }
+        }
 
         let allowlisted_hosts: HashSet<String> = storage
             .call(|db| {
@@ -333,8 +376,16 @@ impl PrivacyAdblockService {
 
         let body = String::from_utf8(output.stdout)
             .map_err(|e| BrowserError::Io(format!("Filter list is not valid UTF-8: {e}")))?;
-        write_atomic_no_follow(save_path, body.as_bytes(), 0o600)?;
-        self.load_additional_rules_text(&body);
+        self.save_and_load_filter_list(save_path, &body)
+    }
+
+    pub fn save_and_load_filter_list(
+        &self,
+        save_path: &Path,
+        filter_txt: &str,
+    ) -> Result<usize, BrowserError> {
+        write_atomic_no_follow(save_path, filter_txt.as_bytes(), 0o600)?;
+        self.load_additional_rules_text(filter_txt);
         Ok(self.rule_counts().0)
     }
 }

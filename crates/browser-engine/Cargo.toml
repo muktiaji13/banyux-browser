@@ -23,3 +23,7 @@ harness = false
 [[test]]
 name = "stage6_full_browser_and_mv3_extensions_tests"
 harness = false
+
+[[test]]
+name = "stage9_live_cef_regression_tests"
+harness = false

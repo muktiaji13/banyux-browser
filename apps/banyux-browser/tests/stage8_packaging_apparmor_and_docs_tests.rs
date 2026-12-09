@@ -80,6 +80,10 @@ fn apparmor_profile_packaging_scripts_and_ci_workflow_are_valid() {
     let aa_txt = fs::read_to_string(&apparmor).expect("read apparmor profile");
     assert!(aa_txt.contains("abi <abi/4.0>,"));
     assert!(aa_txt.contains("/usr/lib/banyux-browser/banyux-browser-bin"));
+    assert!(
+        aa_txt.contains("/usr/lib/banyux-browser/banyux-browser-helper"),
+        "AppArmor profile must also grant userns mediation to banyux-browser-helper zygote"
+    );
     assert!(aa_txt.contains("userns,"));
 
     for rel in [
@@ -162,6 +166,40 @@ fn apparmor_profile_packaging_scripts_and_ci_workflow_are_valid() {
     assert!(stage_prefix
         .join("share/applications/org.banyux.Browser.desktop")
         .is_file());
+
+    // Simulate Arch PKGBUILD staging (`--prefix ${pkgdir}/usr`) and assert `.desktop` does NOT embed `${pkgdir}`
+    let fake_pkgdir =
+        std::env::temp_dir().join(format!("banyux_browser_s9_pkgdir_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&fake_pkgdir);
+    let pkgdir_usr = fake_pkgdir.join("usr");
+    let inst_pkg = Command::new(root.join("scripts/install.sh"))
+        .args([
+            "--prefix",
+            pkgdir_usr.to_string_lossy().as_ref(),
+            "--bin-dir",
+            bin_dir.to_string_lossy().as_ref(),
+            "--skip-cef-copy",
+        ])
+        .output()
+        .expect("run install.sh for pkgdir/usr");
+    assert!(inst_pkg.status.success());
+    let staged_desktop =
+        fs::read_to_string(pkgdir_usr.join("share/applications/org.banyux.Browser.desktop"))
+            .expect("read staged desktop");
+    assert!(
+        !staged_desktop.contains(fake_pkgdir.to_string_lossy().as_ref()),
+        "Staged PKGBUILD .desktop file leaked ${{pkgdir}} into Exec=/TryExec=: {staged_desktop}"
+    );
+    assert!(staged_desktop.contains("Exec=banyux-browser %U"));
+    assert!(staged_desktop.contains("TryExec=banyux-browser"));
+    let _ = fs::remove_dir_all(&fake_pkgdir);
+
+    let pkgbuild_txt =
+        fs::read_to_string(root.join("packaging/arch/PKGBUILD")).expect("read PKGBUILD");
+    assert!(
+        pkgbuild_txt.contains("if [[ -d \"${_cef_dir}/158.0.7/cef_linux_x86_64\" ]]"),
+        "PKGBUILD must handle both parent and leaf CEF_PATH values"
+    );
 
     let uninst = Command::new(root.join("scripts/uninstall.sh"))
         .args(["--prefix", stage_prefix.to_string_lossy().as_ref()])

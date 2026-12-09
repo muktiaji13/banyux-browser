@@ -39,7 +39,10 @@ sha256sums=()
 build() {
   cd "${startdir}/../.."
   ./scripts/fetch-cef-runtime.sh
-  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}/158.0.7/cef_linux_x86_64"
+  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}"
+  if [[ -d "${_cef_dir}/158.0.7/cef_linux_x86_64" ]]; then
+    _cef_dir="${_cef_dir}/158.0.7/cef_linux_x86_64"
+  fi
   CEF_PATH="${_cef_dir}" \
   CMAKE_BUILD_PARALLEL_LEVEL=1 \
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
@@ -49,7 +52,10 @@ build() {
 
 package() {
   cd "${startdir}/../.."
-  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}/158.0.7/cef_linux_x86_64"
+  local _cef_dir="${CEF_PATH:-${HOME}/.local/share/cef}"
+  if [[ -d "${_cef_dir}/158.0.7/cef_linux_x86_64" ]]; then
+    _cef_dir="${_cef_dir}/158.0.7/cef_linux_x86_64"
+  fi
   CEF_PATH="${_cef_dir}" ./scripts/install.sh \
     --prefix "${pkgdir}/usr" \
     --etc-dir "${pkgdir}/etc" \

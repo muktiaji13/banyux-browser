@@ -303,6 +303,16 @@ pub fn render_history_page(
     nonce: &str,
     token_opt: Option<&CapabilityToken>,
 ) -> String {
+    render_history_page_scoped(cfg, false, entries, nonce, token_opt)
+}
+
+pub fn render_history_page_scoped(
+    cfg: &AppConfig,
+    is_private: bool,
+    entries: &[HistoryEntry],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
     let mut rows = String::new();
     for entry in entries {
         rows.push_str(&format!(
@@ -319,16 +329,27 @@ pub fn render_history_page(
         ));
     }
     if rows.is_empty() {
-        rows.push_str(
-            "<tr><td colspan=\"3\" class=\"muted\">No browsing history recorded for this profile.</td></tr>",
-        );
+        let msg = if is_private {
+            "Private Browsing is active — browsing history is isolated in RAM and never written to SQLite."
+        } else {
+            "No browsing history recorded for this profile."
+        };
+        rows.push_str(&format!(
+            "<tr><td colspan=\"3\" class=\"muted\">{msg}</td></tr>"
+        ));
     }
+
+    let clear_btn_html = if is_private {
+        "<span class=\"badge badge-priv\">Private Session (Read-Only Normal History)</span>"
+    } else {
+        "<button id=\"hist-clear-all\" class=\"danger\">Clear All History</button>"
+    };
 
     let body = format!(
         "<section class=\"card\">\
            <div class=\"row\">\
              <h1 style=\"margin:0;flex:1\">Browsing History</h1>\
-             <button id=\"hist-clear-all\" class=\"danger\">Clear All History</button>\
+             {clear_btn_html}\
            </div>\
            <table class=\"list\">\
              <thead><tr><th>Page</th><th>Visits</th><th>Action</th></tr></thead>\
@@ -754,6 +775,31 @@ pub fn render_privacy_page(
     nonce: &str,
     token_opt: Option<&CapabilityToken>,
 ) -> String {
+    render_privacy_page_with_prompt(
+        cfg,
+        false,
+        domain_rules_count,
+        blocked_requests_count,
+        allowlisted_hosts,
+        permissions,
+        None,
+        nonce,
+        token_opt,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_privacy_page_with_prompt(
+    cfg: &AppConfig,
+    is_private: bool,
+    domain_rules_count: usize,
+    blocked_requests_count: u64,
+    allowlisted_hosts: &[String],
+    permissions: &[SitePermissionRecord],
+    pending_protocol: Option<(&str, &str)>,
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
     let mut allow_rows = String::new();
     for host in allowlisted_hosts {
         allow_rows.push_str(&format!(
@@ -789,9 +835,34 @@ pub fn render_privacy_page(
     }
     if perm_rows.is_empty() {
         perm_rows.push_str(
-            "<tr><td colspan=\"4\" class=\"muted\">No stored site permission overrides in this profile (default policy: Ask on user gesture, Deny unexpected background access).</td></tr>",
+            "<tr><td colspan=\"4\" class=\"muted\">No stored site permission overrides in this scope (default policy: Ask on user gesture, Deny unexpected background access).</td></tr>",
         );
     }
+
+    let (prefill_origin, prefill_perm, confirm_banner) = match pending_protocol {
+        Some((scheme, origin)) => {
+            let safe_scheme: String = scheme
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '+' | '-' | '.'))
+                .collect();
+            let perm_key = format!("external_protocol:{}", safe_scheme.to_ascii_lowercase());
+            let banner = format!(
+                "<p class=\"warn\"><strong>External Application Confirmation Required:</strong> \
+                 Origin <code>{}</code> requested to launch external protocol <code>{}:</code>. \
+                 Review and save an explicit Allow or Deny rule below before re-opening the link.</p>",
+                html_escape(origin),
+                html_escape(&safe_scheme)
+            );
+            (html_escape(origin), html_escape(&perm_key), banner)
+        }
+        None => (String::new(), "notifications".to_string(), String::new()),
+    };
+
+    let scope_label = if is_private {
+        "Ephemeral Private Session Site Permissions (RAM-Only)"
+    } else {
+        "Per-Profile Site Permissions"
+    };
 
     let body = format!(
         "<section class=\"card\">\
@@ -808,7 +879,17 @@ pub fn render_privacy_page(
            </table>\
          </section>\
          <section class=\"card\">\
-           <h2>Per-Profile Site Permissions</h2>\
+           <h2>{scope_label}</h2>\
+           {confirm_banner}\
+           <form id=\"perm-set-form\" class=\"row\" style=\"margin-bottom:12px\">\
+             <input id=\"perm-origin\" type=\"text\" value=\"{prefill_origin}\" placeholder=\"https://example.org\" required aria-label=\"Origin URL\">\
+             <input id=\"perm-type\" type=\"text\" value=\"{prefill_perm}\" placeholder=\"camera | notifications | external_protocol:mailto\" required aria-label=\"Permission type\">\
+             <select id=\"perm-decision\" aria-label=\"Permission decision\">\
+               <option value=\"allow\">Allow</option>\
+               <option value=\"deny\">Deny</option>\
+             </select>\
+             <button type=\"submit\">Save Permission Rule</button>\
+           </form>\
            <table class=\"list\">\
              <thead><tr><th>Origin</th><th>Permission</th><th>Decision</th><th>Action</th></tr></thead>\
              <tbody>{perm_rows}</tbody>\
@@ -824,6 +905,18 @@ pub fn render_privacy_page(
           ev.preventDefault();
           await window.__banyuxPost("privacy/allowlist-add", {
             host: document.getElementById("adb-host").value
+          });
+          window.location.reload();
+        });
+      }
+      const permSetForm = document.getElementById("perm-set-form");
+      if (permSetForm) {
+        permSetForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          await window.__banyuxPost("privacy/permission-set", {
+            origin: document.getElementById("perm-origin").value,
+            permission_type: document.getElementById("perm-type").value,
+            decision: document.getElementById("perm-decision").value
           });
           window.location.reload();
         });

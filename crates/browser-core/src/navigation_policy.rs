@@ -53,6 +53,29 @@ pub fn evaluate_main_frame_navigation(
     cfg: &AppConfig,
     permissions: &PermissionService,
 ) -> BrowseInterceptDecision {
+    evaluate_frame_navigation(
+        url,
+        true,
+        is_generated_omnibox,
+        initiator_origin,
+        profile_id,
+        is_private,
+        cfg,
+        permissions,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_frame_navigation(
+    url: &str,
+    is_main_frame: bool,
+    is_generated_omnibox: bool,
+    initiator_origin: Option<&str>,
+    profile_id: i64,
+    is_private: bool,
+    cfg: &AppConfig,
+    permissions: &PermissionService,
+) -> BrowseInterceptDecision {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return BrowseInterceptDecision::Allow;
@@ -60,35 +83,54 @@ pub fn evaluate_main_frame_navigation(
 
     let lower = trimmed.to_ascii_lowercase();
 
-    if let Some(banyux_target) = map_chrome_internal_redirect(&lower, is_private) {
-        return BrowseInterceptDecision::RedirectInternal(banyux_target);
-    }
-
-    if let Some(rewritten_search) =
-        rewrite_chromium_omnibox_search(trimmed, is_generated_omnibox, cfg)
-    {
-        return BrowseInterceptDecision::RedirectInternal(rewritten_search);
-    }
-
-    for internal_prefix in [
-        "https://",
-        "http://",
-        "banyux://",
-        "chrome://extensions",
-        "chrome://version",
-        "chrome://gpu",
-        "chrome://inspect",
-        "chrome-extension://",
-        "devtools://",
-        "about:blank",
-    ] {
-        if lower.starts_with(internal_prefix) {
-            return BrowseInterceptDecision::Allow;
+    if !is_main_frame {
+        if lower.starts_with("banyux://") || lower.starts_with("chrome://") {
+            return BrowseInterceptDecision::BlockNavigation(
+                "Framing internal browser scheme in sub-frame is forbidden".to_string(),
+            );
         }
-    }
+        for sub_allowed in [
+            "https://",
+            "http://",
+            "chrome-extension://",
+            "devtools://",
+            "about:blank",
+        ] {
+            if lower.starts_with(sub_allowed) {
+                return BrowseInterceptDecision::Allow;
+            }
+        }
+    } else {
+        if let Some(banyux_target) = map_chrome_internal_redirect(&lower, is_private) {
+            return BrowseInterceptDecision::RedirectInternal(banyux_target);
+        }
 
-    if lower.starts_with("chrome://") {
-        return BrowseInterceptDecision::RedirectInternal("banyux://settings".to_string());
+        if let Some(rewritten_search) =
+            rewrite_chromium_omnibox_search(trimmed, is_generated_omnibox, cfg)
+        {
+            return BrowseInterceptDecision::RedirectInternal(rewritten_search);
+        }
+
+        for internal_prefix in [
+            "https://",
+            "http://",
+            "banyux://",
+            "chrome://extensions",
+            "chrome://version",
+            "chrome://gpu",
+            "chrome://inspect",
+            "chrome-extension://",
+            "devtools://",
+            "about:blank",
+        ] {
+            if lower.starts_with(internal_prefix) {
+                return BrowseInterceptDecision::Allow;
+            }
+        }
+
+        if lower.starts_with("chrome://") {
+            return BrowseInterceptDecision::RedirectInternal("banyux://settings".to_string());
+        }
     }
 
     match evaluate_external_protocol(trimmed, initiator_origin) {

@@ -119,7 +119,7 @@ impl TabSessionService {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last_id) = guard.last_active_normal_window {
             if let Some(win) = guard.windows.get(&last_id) {
-                if !win.is_private {
+                if !win.is_private && win.profile_id == preferred_profile_id {
                     return Some(last_id);
                 }
             }
@@ -127,13 +127,6 @@ impl TabSessionService {
         for &wid in guard.window_order.iter().rev() {
             if let Some(win) = guard.windows.get(&wid) {
                 if !win.is_private && win.profile_id == preferred_profile_id {
-                    return Some(wid);
-                }
-            }
-        }
-        for &wid in guard.window_order.iter().rev() {
-            if let Some(win) = guard.windows.get(&wid) {
-                if !win.is_private {
                     return Some(wid);
                 }
             }

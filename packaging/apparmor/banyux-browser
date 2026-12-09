@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Ubuntu 24.04 LTS / BANYUX OS AppArmor Profile for BANYUX Browser
 # Grants unprivileged user-namespace creation (`userns,`) required by Chromium's
-# multi-process Linux User-Namespace + Seccomp-BPF sandbox (`no_sandbox = 0`).
+# multi-process Linux User-Namespace + Seccomp-BPF sandbox (`no_sandbox = 0`)
+# to both the main CEF GUI executable and the Chromium zygote/renderer helper.
 
 abi <abi/4.0>,
 include <tunables/global>
 
 profile banyux_browser /usr/lib/banyux-browser/banyux-browser-bin flags=(unconfined) {
+  userns,
+
+  include if exists <local/banyux-browser>
+}
+
+profile banyux_browser_helper /usr/lib/banyux-browser/banyux-browser-helper flags=(unconfined) {
   userns,
 
   include if exists <local/banyux-browser>

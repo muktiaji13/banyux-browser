@@ -73,58 +73,115 @@ pub fn sanitize_url_for_log(raw: &str) -> String {
     }
 }
 
+fn sanitize_embedded_urls(tok: &str) -> String {
+    let lower = tok.to_ascii_lowercase();
+    let start_opt = lower.find("https://").or_else(|| lower.find("http://"));
+    let Some(start) = start_opt else {
+        return tok.to_string();
+    };
+    let rest = &tok[start..];
+    let end_rel = rest
+        .find(['"', '\'', '>', ')', ']', ',', ';'])
+        .unwrap_or(rest.len());
+    let prefix = &tok[..start];
+    let url_part = &rest[..end_rel];
+    let suffix = &rest[end_rel..];
+    format!("{prefix}{}{suffix}", sanitize_url_for_log(url_part))
+}
+
+fn redact_embedded_secret_kv(tok: &str) -> String {
+    const SECRET_KEYS: [&str; 10] = [
+        "x-banyux-token=",
+        "refresh_token=",
+        "access_token=",
+        "password=",
+        "api_key=",
+        "apikey=",
+        "passwd=",
+        "secret=",
+        "cookie=",
+        "token=",
+    ];
+
+    let mut current = tok.to_string();
+    for key in SECRET_KEYS {
+        let lower = current.to_ascii_lowercase();
+        if let Some(pos) = lower.find(key) {
+            let valid_boundary = if pos == 0 {
+                true
+            } else {
+                matches!(
+                    current.as_bytes()[pos - 1],
+                    b'"' | b'\'' | b'?' | b'&' | b';' | b',' | b'(' | b'[' | b'{'
+                )
+            };
+            if valid_boundary {
+                let val_start = pos + key.len();
+                let after = &current[val_start..];
+                let val_end_rel = after
+                    .find(['"', '\'', '&', ';', ',', ')', ']', '}'])
+                    .unwrap_or(after.len());
+                let head = &current[..val_start];
+                let tail = &after[val_end_rel..];
+                current = format!("{head}[REDACTED]{tail}");
+            }
+        }
+    }
+    current
+}
+
 fn redact_token_sequence(msg: &str) -> String {
     let tokens: Vec<&str> = msg.split_whitespace().collect();
     let mut out = Vec::with_capacity(tokens.len());
     let mut redact_next = false;
+    let mut auth_scheme_or_token_next = false;
 
     for tok in tokens {
+        let clean_lower = tok
+            .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';'))
+            .to_ascii_lowercase();
+
+        if auth_scheme_or_token_next {
+            auth_scheme_or_token_next = false;
+            if matches!(
+                clean_lower.as_str(),
+                "bearer" | "basic" | "digest" | "token" | "negotiate" | "aws4-hmac-sha256"
+            ) {
+                out.push(tok.to_string());
+                redact_next = true;
+            } else {
+                out.push("[REDACTED]".to_string());
+            }
+            continue;
+        }
+
         if redact_next {
             out.push("[REDACTED]".to_string());
             redact_next = false;
             continue;
         }
 
-        let lower = tok.to_ascii_lowercase();
         if matches!(
-            lower.as_str(),
-            "cookie:"
-                | "set-cookie:"
-                | "authorization:"
-                | "x-banyux-token:"
-                | "password:"
-                | "passwd:"
+            clean_lower.as_str(),
+            "authorization:" | "proxy-authorization:"
+        ) {
+            out.push(tok.to_string());
+            auth_scheme_or_token_next = true;
+            continue;
+        }
+
+        if matches!(
+            clean_lower.as_str(),
+            "cookie:" | "set-cookie:" | "x-banyux-token:" | "password:" | "passwd:"
         ) {
             out.push(tok.to_string());
             redact_next = true;
             continue;
         }
 
-        if tok.starts_with("http://") || tok.starts_with("https://") {
-            out.push(sanitize_url_for_log(tok));
-            continue;
-        }
-
-        let mut masked_kv = None;
-        for key in [
-            "password=",
-            "passwd=",
-            "token=",
-            "secret=",
-            "cookie=",
-            "x-banyux-token=",
-        ] {
-            if lower.starts_with(key) {
-                let prefix = &tok[..key.len()];
-                masked_kv = Some(format!("{prefix}[REDACTED]"));
-                break;
-            }
-        }
-        if let Some(masked) = masked_kv {
-            out.push(masked);
-        } else {
-            out.push(tok.to_string());
-        }
+        let url_scrubbed = sanitize_embedded_urls(tok);
+        let kv_scrubbed = redact_embedded_secret_kv(&url_scrubbed);
+        out.push(kv_scrubbed);
     }
 
     out.join(" ")

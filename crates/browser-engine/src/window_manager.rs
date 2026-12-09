@@ -6,12 +6,13 @@ use crate::scheme_handler::{register_banyux_scheme_on_context, BanyuxSchemeHandl
 use browser_common::config::ThemeMode;
 use browser_common::logging::{LogLevel, RotatingLogger};
 use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
+use browser_common::paths::validate_profile_slug;
 use browser_core::downloads::DownloadControlAction;
 use browser_core::BrowserCore;
 use browser_ui::router::WebUiRouter;
 use cef::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -30,13 +31,27 @@ pub struct EngineMutableState {
     pub private_contexts: HashMap<i64, RequestContext>,
     pub download_id_map: HashMap<(bool, u32), i64>,
     pub download_callbacks: HashMap<(bool, i64), DownloadItemCallback>,
+    pub rejected_cef_downloads: HashSet<(bool, u32)>,
     pub e2e_events: Vec<String>,
+}
+
+wrap_task! {
+    struct RefreshAllContextsPrefsTask {
+        engine: Arc<EngineContext>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            self.engine.refresh_all_active_context_preferences();
+        }
+    }
 }
 
 pub struct EngineContext {
     pub core: BrowserCore,
     pub router: WebUiRouter,
     pub default_profile_id: i64,
+    pub global_context_profile_id: i64,
     pub app_logger: RotatingLogger,
     pub crash_logger: RotatingLogger,
     pub state: Mutex<EngineMutableState>,
@@ -50,19 +65,38 @@ impl EngineContext {
         app_logger: RotatingLogger,
         crash_logger: RotatingLogger,
     ) -> Arc<Self> {
+        Self::with_global_profile(
+            core,
+            router,
+            default_profile_id,
+            default_profile_id,
+            app_logger,
+            crash_logger,
+        )
+    }
+
+    pub fn with_global_profile(
+        core: BrowserCore,
+        router: WebUiRouter,
+        default_profile_id: i64,
+        global_context_profile_id: i64,
+        app_logger: RotatingLogger,
+        crash_logger: RotatingLogger,
+    ) -> Arc<Self> {
         let ctx = Arc::new(Self {
             core,
             router,
             default_profile_id,
+            global_context_profile_id,
             app_logger,
             crash_logger,
             state: Mutex::new(EngineMutableState::default()),
         });
 
-        let weak_ctx = Arc::downgrade(&ctx);
+        let weak_dl = Arc::downgrade(&ctx);
         ctx.core.downloads.set_control_hook(Arc::new(
             move |download_id, is_private, action| -> bool {
-                let Some(engine) = weak_ctx.upgrade() else {
+                let Some(engine) = weak_dl.upgrade() else {
                     return false;
                 };
                 let cb_opt = {
@@ -85,7 +119,46 @@ impl EngineContext {
             },
         ));
 
+        let weak_cfg = Arc::downgrade(&ctx);
+        ctx.core.set_on_config_updated_hook(Arc::new(move |_cfg| {
+            let Some(engine) = weak_cfg.upgrade() else {
+                return;
+            };
+            if currently_on(ThreadId::UI) != 0 {
+                engine.refresh_all_active_context_preferences();
+            } else {
+                let mut task = RefreshAllContextsPrefsTask::new(engine);
+                let _ = post_task(ThreadId::UI, Some(&mut task));
+            }
+        }));
+
         ctx
+    }
+
+    pub fn resolve_configured_default_profile_id(&self) -> i64 {
+        let cfg = self.core.config();
+        self.core
+            .profiles
+            .get_by_slug(&cfg.default_profile)
+            .ok()
+            .flatten()
+            .map(|p| p.id)
+            .unwrap_or(self.default_profile_id)
+    }
+
+    pub fn refresh_all_active_context_preferences(&self) {
+        let contexts: Vec<RequestContext> = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .persistent_contexts
+                .values()
+                .chain(guard.private_contexts.values())
+                .cloned()
+                .collect()
+        };
+        for ctx in contexts {
+            self.apply_context_preferences(&ctx);
+        }
     }
 
     pub fn lookup_browser_scope(&self, browser_id: i32) -> Option<(i64, bool)> {
@@ -104,6 +177,16 @@ impl EngineContext {
     pub fn record_event(&self, evt: &str) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.e2e_events.push(evt.to_string());
+    }
+
+    /// Releases all `CefRefPtr`-backed handles cached in Rust (`Browser`, `RequestContext`,
+    /// `DownloadItemCallback`) after `run_message_loop()` exits and BEFORE `cef::shutdown()`.
+    pub fn release_all_cef_refs(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.browsers.clear();
+        guard.persistent_contexts.clear();
+        guard.private_contexts.clear();
+        guard.download_callbacks.clear();
     }
 
     pub fn apply_context_preferences(&self, req_ctx: &RequestContext) {
@@ -158,7 +241,7 @@ impl EngineContext {
                 ..Default::default()
             };
             request_context_create_context(Some(&settings), None)?
-        } else if profile_id == self.default_profile_id {
+        } else if profile_id == self.global_context_profile_id {
             request_context_get_global_context()?
         } else {
             let prof = self.core.profiles.get_by_id(profile_id).ok().flatten()?;
@@ -186,19 +269,69 @@ impl EngineContext {
     pub fn register_global_scheme(self: &Arc<Self>) {
         let scheme = CefString::from("banyux");
         let mut factory =
-            BanyuxSchemeHandlerFactory::new(self.clone(), self.default_profile_id, false);
+            BanyuxSchemeHandlerFactory::new(self.clone(), self.global_context_profile_id, false);
         let _ = register_scheme_handler_factory(Some(&scheme), None, Some(&mut factory));
+    }
+
+    pub fn register_browser(
+        &self,
+        browser: Browser,
+        window_id: u64,
+        initial_tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    ) -> u64 {
+        let browser_id = browser.identifier();
+        let window_already_has_tab = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.browsers.values().any(|b| b.window_id == window_id)
+        };
+
+        let assigned_tab_id = if window_already_has_tab {
+            self.core
+                .tabs
+                .open_tab(window_id, "about:blank", "New Tab")
+                .map(|t| t.tab_id)
+                .unwrap_or(initial_tab_id)
+        } else {
+            initial_tab_id
+        };
+
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.browsers.insert(
+            browser_id,
+            BrowserBinding {
+                browser,
+                window_id,
+                tab_id: assigned_tab_id,
+                profile_id,
+                is_private,
+            },
+        );
+        assigned_tab_id
     }
 
     pub fn unregister_browser(&self, closing: &mut Browser) -> bool {
         let browser_id = closing.identifier();
-        let removed_opt = {
+        let (removed_opt, window_still_has_tabs) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.browsers.remove(&browser_id)
+            let removed = guard.browsers.remove(&browser_id);
+            let still_has = removed
+                .as_ref()
+                .map(|binding| {
+                    guard
+                        .browsers
+                        .values()
+                        .any(|other| other.window_id == binding.window_id)
+                })
+                .unwrap_or(false);
+            (removed, still_has)
         };
 
         if let Some(binding) = removed_opt {
-            if let Some((prof_id, was_priv, should_purge)) =
+            if window_still_has_tabs {
+                let _ = self.core.tabs.close_tab(binding.window_id, binding.tab_id);
+            } else if let Some((prof_id, was_priv, should_purge)) =
                 self.core.tabs.close_window(binding.window_id)
             {
                 if was_priv && should_purge {
@@ -335,39 +468,66 @@ pub fn handle_relaunch_command_line(engine: &Arc<EngineContext>, cmd: &CommandLi
     let private_switch = CefString::from("private");
 
     let is_private = cmd.has_switch(Some(&private_switch)) != 0;
+    let fallback_default_id = engine.resolve_configured_default_profile_id();
 
-    let profile_id = if cmd.has_switch(Some(&profile_switch)) != 0 {
-        let slug = CefString::from(&cmd.switch_value(Some(&profile_switch))).to_string();
-        engine
-            .core
-            .profiles
-            .get_by_slug(&slug)
-            .ok()
-            .flatten()
-            .map(|p| p.id)
-            .unwrap_or(engine.default_profile_id)
+    let mut args_list = CefStringList::new();
+    cmd.arguments(Some(&mut args_list));
+    let mut positional_iter = args_list.into_iter();
+
+    let profile_slug_opt = if cmd.has_switch(Some(&profile_switch)) != 0 {
+        let val = CefString::from(&cmd.switch_value(Some(&profile_switch))).to_string();
+        if !val.is_empty() {
+            Some(val)
+        } else {
+            positional_iter.next()
+        }
     } else {
-        engine.default_profile_id
+        None
+    };
+
+    let open_page_opt = if cmd.has_switch(Some(&open_page_switch)) != 0 {
+        let val = CefString::from(&cmd.switch_value(Some(&open_page_switch))).to_string();
+        if !val.is_empty() {
+            Some(val)
+        } else {
+            positional_iter.next()
+        }
+    } else {
+        None
+    };
+
+    let profile_id = if let Some(slug) = profile_slug_opt {
+        if validate_profile_slug(&slug).is_ok() {
+            match engine.core.profiles.get_by_slug(&slug) {
+                Ok(Some(p)) => p.id,
+                Ok(None) => engine
+                    .core
+                    .profiles
+                    .create_profile(&slug, &slug)
+                    .map(|p| p.id)
+                    .unwrap_or(fallback_default_id),
+                Err(_) => fallback_default_id,
+            }
+        } else {
+            fallback_default_id
+        }
+    } else {
+        fallback_default_id
     };
 
     let cfg = engine.core.config();
-    let target_url = if cmd.has_switch(Some(&open_page_switch)) != 0 {
-        let page = CefString::from(&cmd.switch_value(Some(&open_page_switch))).to_string();
+    let target_url = if let Some(page) = open_page_opt {
         format!("banyux://{}", page.trim_matches('/'))
-    } else {
-        let mut args_list = CefStringList::new();
-        cmd.arguments(Some(&mut args_list));
-        if let Some(raw) = args_list.into_iter().next() {
-            match classify_omnibox_input(&raw, &cfg) {
-                OmniboxResolution::NavigateUrl(u) => u,
-                OmniboxResolution::SearchQuery { target_url, .. } => target_url,
-                OmniboxResolution::BlockedScheme(_) => cfg.homepage,
-            }
-        } else if is_private {
-            "banyux://newtab?mode=private".to_string()
-        } else {
-            cfg.homepage
+    } else if let Some(raw) = positional_iter.next() {
+        match classify_omnibox_input(&raw, &cfg) {
+            OmniboxResolution::NavigateUrl(u) => u,
+            OmniboxResolution::SearchQuery { target_url, .. } => target_url,
+            OmniboxResolution::BlockedScheme(_) => cfg.homepage,
         }
+    } else if is_private {
+        "banyux://newtab?mode=private".to_string()
+    } else {
+        cfg.homepage
     };
 
     if is_private {
@@ -375,7 +535,8 @@ pub fn handle_relaunch_command_line(engine: &Arc<EngineContext>, cmd: &CommandLi
         return;
     }
 
-    // Route external .desktop / CLI URLs strictly to an existing non-private window if available
+    // Route external .desktop / CLI URLs strictly to an existing non-private window
+    // belonging to `profile_id` (never across profile boundaries!).
     if let Some(target_win_id) = engine
         .core
         .tabs
@@ -386,7 +547,9 @@ pub fn handle_relaunch_command_line(engine: &Arc<EngineContext>, cmd: &CommandLi
             guard
                 .browsers
                 .values()
-                .find(|b| !b.is_private && b.window_id == target_win_id)
+                .find(|b| {
+                    !b.is_private && b.profile_id == profile_id && b.window_id == target_win_id
+                })
                 .map(|b| b.browser.clone())
         };
         if let Some(browser) = browser_opt {

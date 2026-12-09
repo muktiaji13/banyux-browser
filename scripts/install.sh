@@ -113,10 +113,12 @@ fi
 
 install -m 0644 "${REPO_ROOT}/packaging/desktop/org.banyux.Browser.desktop" \
     "${DEST_APPS}/org.banyux.Browser.desktop"
-sed -i "s|^Exec=banyux-browser|Exec=${DEST_BIN}/banyux-browser|g" \
-    "${DEST_APPS}/org.banyux.Browser.desktop"
-sed -i "s|^TryExec=banyux-browser|TryExec=${DEST_BIN}/banyux-browser|g" \
-    "${DEST_APPS}/org.banyux.Browser.desktop"
+if [[ "${PREFIX}" != "/usr" && "${PREFIX}" != */usr ]]; then
+    sed -i "s|^Exec=banyux-browser|Exec=${DEST_BIN}/banyux-browser|g" \
+        "${DEST_APPS}/org.banyux.Browser.desktop"
+    sed -i "s|^TryExec=banyux-browser|TryExec=${DEST_BIN}/banyux-browser|g" \
+        "${DEST_APPS}/org.banyux.Browser.desktop"
+fi
 
 install -d -m 0755 "${DEST_ICONS}/scalable/apps"
 install -m 0644 "${REPO_ROOT}/resources/icons/hicolor/scalable/apps/org.banyux.Browser.svg" \

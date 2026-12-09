@@ -159,6 +159,39 @@ impl PrivateSessionManager {
             .cloned()
     }
 
+    pub fn revoke_ephemeral_permission(
+        &self,
+        source_profile_id: i64,
+        origin: &str,
+        permission_type: &str,
+    ) -> bool {
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(state) = guard.get_mut(&source_profile_id) else {
+            return false;
+        };
+        state
+            .ephemeral_permissions
+            .remove(&(origin.to_string(), permission_type.to_string()))
+            .is_some()
+    }
+
+    pub fn list_ephemeral_permissions(
+        &self,
+        source_profile_id: i64,
+    ) -> Vec<(String, String, String)> {
+        let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(state) = guard.get(&source_profile_id) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, String, String)> = state
+            .ephemeral_permissions
+            .iter()
+            .map(|((origin, kind), dec)| (origin.clone(), kind.clone(), dec.clone()))
+            .collect();
+        out.sort();
+        out
+    }
+
     pub fn set_extension_opt_in(&self, source_profile_id: i64, ext_slug: &str, allowed: bool) {
         let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(source_profile_id).or_default();

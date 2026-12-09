@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mukutist
+
+use browser_common::paths::BrowserPaths;
+use browser_core::permissions::{PermissionDecision, PermissionKind};
+use browser_core::BrowserCore;
+use browser_ui::csrf::CapabilityToken;
+use browser_ui::router::{UiRequest, WebUiRouter};
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+#[test]
+fn private_mode_history_and_permission_apis_never_mutate_normal_sqlite_and_privacy_has_protocol_grant_form(
+) {
+    let tmp = std::env::temp_dir().join(format!("banyux_s9_ui_priv_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let paths = BrowserPaths::from_roots(
+        &tmp.join("cfg"),
+        &tmp.join("data"),
+        &tmp.join("cache"),
+        &tmp.join("Downloads"),
+    );
+
+    let (core, default_prof) = BrowserCore::initialize(paths).expect("init core");
+    core.history
+        .record_visit(
+            default_prof.id,
+            false,
+            "https://mukutist.my.id/docs",
+            "Mukutist Docs",
+        )
+        .expect("record normal visit");
+    core.permissions
+        .set_decision(
+            default_prof.id,
+            false,
+            "https://meet.example.com",
+            &PermissionKind::Camera,
+            PermissionDecision::Allow,
+        )
+        .expect("set normal camera allow");
+
+    let tok = CapabilityToken::generate().expect("token");
+    let tok_hex = tok.as_hex().to_string();
+    let router = WebUiRouter::new(core.clone(), tok);
+
+    // Private-mode `history/clear` MUST NOT wipe normal profile SQLite history!
+    let clear_resp = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://api/history/clear".to_string(),
+        profile_id: default_prof.id,
+        is_private: true,
+        frame_origin: Some("banyux://history".to_string()),
+        referrer: Some("banyux://history".to_string()),
+        x_banyux_token: Some(tok_hex.clone()),
+        body: b"{}".to_vec(),
+    });
+    assert_eq!(clear_resp.status_code, 200);
+    let remaining_hist = core
+        .history
+        .list_recent(default_prof.id, 10)
+        .expect("list normal history");
+    assert_eq!(
+        remaining_hist.len(),
+        1,
+        "Private-mode history/clear wiped normal profile SQLite history!"
+    );
+
+    // Private-mode `privacy/permission-revoke` MUST NOT delete normal profile SQLite permissions!
+    let rev_resp = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://api/privacy/permission-revoke".to_string(),
+        profile_id: default_prof.id,
+        is_private: true,
+        frame_origin: Some("banyux://privacy".to_string()),
+        referrer: Some("banyux://privacy".to_string()),
+        x_banyux_token: Some(tok_hex),
+        body: br#"{"origin":"https://meet.example.com","permission_type":"camera"}"#.to_vec(),
+    });
+    assert_eq!(rev_resp.status_code, 200);
+    let remaining_perms = core
+        .permissions
+        .list_permissions(default_prof.id)
+        .expect("list normal perms");
+    assert_eq!(
+        remaining_perms.len(),
+        1,
+        "Private-mode permission-revoke deleted normal profile SQLite site_permissions!"
+    );
+
+    // Live config update hook must fire whenever `settings/update` commits a new `AppConfig`
+    let hook_hits = Arc::new(AtomicUsize::new(0));
+    let hook_hits_cb = hook_hits.clone();
+    core.set_on_config_updated_hook(Arc::new(move |_cfg| {
+        hook_hits_cb.fetch_add(1, Ordering::SeqCst);
+    }));
+    let upd_resp = router.handle(UiRequest {
+        method: "POST".to_string(),
+        url: "banyux://api/settings/update".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: Some("banyux://settings".to_string()),
+        referrer: Some("banyux://settings".to_string()),
+        x_banyux_token: Some(router.capability_token().as_hex().to_string()),
+        body: br#"{"homepage":"banyux://newtab","default_profile":"default","default_search_engine":"duckduckgo","https_first":false,"theme":"dark","adblock_enabled":true,"restore_previous_session":false}"#.to_vec(),
+    });
+    assert_eq!(upd_resp.status_code, 200);
+    assert_eq!(hook_hits.load(Ordering::SeqCst), 1);
+
+    // `banyux://privacy?confirm_protocol=mailto&origin=https%3A%2F%2Fmukutist.my.id` must expose
+    // a permission grant form wired to `privacy/permission-set` for `external_protocol:mailto`.
+    let page_resp = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://privacy?confirm_protocol=mailto&origin=https%3A%2F%2Fmukutist.my.id"
+            .to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: None,
+        referrer: None,
+        x_banyux_token: None,
+        body: Vec::new(),
+    });
+    assert_eq!(page_resp.status_code, 200);
+    let html = String::from_utf8_lossy(&page_resp.body);
+    assert!(
+        html.contains("privacy/permission-set") && html.contains("external_protocol:mailto"),
+        "banyux://privacy must render external_protocol confirmation/grant form"
+    );
+
+    core.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
+}

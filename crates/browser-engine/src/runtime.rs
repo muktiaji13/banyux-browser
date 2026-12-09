@@ -206,6 +206,61 @@ wrap_app! {
     }
 }
 
+pub fn build_cef_argv_cstrings<I, S>(args: I) -> Vec<CString>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let raw_vec: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
+    let mut normalized: Vec<String> = Vec::with_capacity(raw_vec.len());
+    let mut idx = 0usize;
+    while idx < raw_vec.len() {
+        let cur = &raw_vec[idx];
+        if idx > 0
+            && matches!(
+                cur.as_str(),
+                "--profile" | "--open-page" | "--load-extension"
+            )
+            && idx + 1 < raw_vec.len()
+        {
+            normalized.push(format!("{cur}={}", raw_vec[idx + 1]));
+            idx += 2;
+            continue;
+        }
+        normalized.push(cur.clone());
+        idx += 1;
+    }
+
+    let mut out: Vec<CString> = normalized
+        .into_iter()
+        .map(|s| {
+            let clean: Vec<u8> = s.as_bytes().iter().copied().filter(|&b| b != 0).collect();
+            let mut with_nul = clean;
+            with_nul.push(0);
+            CString::from_vec_with_nul(with_nul).unwrap_or_default()
+        })
+        .collect();
+    if out.is_empty() {
+        out.push(CString::default());
+    }
+    out
+}
+
+fn is_singleton_lock_held_by_live_peer(profiles_root_dir: &Path) -> bool {
+    let lock_link = profiles_root_dir.join("SingletonLock");
+    let Ok(target) = std::fs::read_link(&lock_link) else {
+        return false;
+    };
+    let target_str = target.to_string_lossy();
+    let Some((_, pid_str)) = target_str.rsplit_once('-') else {
+        return false;
+    };
+    let Ok(pid) = pid_str.parse::<u32>() else {
+        return false;
+    };
+    pid != std::process::id() && Path::new(&format!("/proc/{pid}")).is_dir()
+}
+
 pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), BrowserError> {
     verify_not_root_and_linux_sandbox(
         current_effective_uid(),
@@ -227,7 +282,7 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
         )
     })?;
 
-    let (core, default_profile) = BrowserCore::initialize(paths)?;
+    let (core, configured_default_profile) = BrowserCore::initialize(paths)?;
     let cfg = core.config();
 
     let launch_profile = if let Some(slug) = &opts.profile_slug {
@@ -237,7 +292,7 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
             None => core.profiles.create_profile(slug, slug)?,
         }
     } else {
-        default_profile
+        configured_default_profile.clone()
     };
 
     let launch_url = if let Some(page) = &opts.open_page {
@@ -289,20 +344,23 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
     let crash_logger =
         RotatingLogger::new(core.paths.logs_dir.clone(), "crash.log", LogLevel::Info)?;
 
-    let engine = EngineContext::new(
+    let engine = EngineContext::with_global_profile(
         core.clone(),
         router,
+        configured_default_profile.id,
         launch_profile.id,
         app_logger,
         crash_logger,
     );
 
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    let argv0 = CString::new("banyux-browser")
-        .map_err(|e| BrowserError::Engine(format!("CString error: {e}")))?;
-    let mut argv_ptrs = [argv0.as_ptr() as *mut c_char];
+    let argv_cstrings = build_cef_argv_cstrings(std::env::args());
+    let mut argv_ptrs: Vec<*mut c_char> = argv_cstrings
+        .iter()
+        .map(|cs| cs.as_ptr() as *mut c_char)
+        .collect();
     let main_args = MainArgs {
-        argc: 1,
+        argc: argv_ptrs.len() as c_int,
         argv: argv_ptrs.as_mut_ptr(),
     };
 
@@ -319,7 +377,7 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
     };
 
     let mut cef_app = BanyuxCefApp::new(
-        engine,
+        engine.clone(),
         launch_profile.id,
         opts.is_private,
         launch_url,
@@ -334,13 +392,22 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
         std::ptr::null_mut(),
     );
     if rc != 1 {
+        let forwarded_to_running_peer =
+            rc == 0 && is_singleton_lock_held_by_live_peer(&core.paths.profiles_root_dir);
+        engine.release_all_cef_refs();
+        drop(cef_app);
         core.shutdown();
+        if forwarded_to_running_peer {
+            return Ok(());
+        }
         return Err(BrowserError::Engine(format!(
-            "CefInitialize failed (rc={rc}) or instance forwarded to running BANYUX Browser"
+            "CefInitialize failed (rc={rc})"
         )));
     }
 
     run_message_loop();
+    engine.release_all_cef_refs();
+    drop(cef_app);
     shutdown();
     core.shutdown();
     Ok(())
@@ -521,6 +588,7 @@ fn spawn_stage6_test_http_server(
         while !stop_worker.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
                     let mut buf = [0u8; 2048];
                     let n = stream.read(&mut buf).unwrap_or(0);
@@ -666,6 +734,8 @@ pub fn run_stage6_headless_e2e_verification(
     }
 
     run_message_loop();
+    engine.release_all_cef_refs();
+    drop(cef_app);
     shutdown();
 
     stop_srv.store(true, Ordering::Relaxed);
@@ -920,6 +990,7 @@ pub fn run_stage7_headless_benchmarks(
         while !stop_worker.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
                     let mut buf = [0u8; 1024];
                     let _ = stream.read(&mut buf);
@@ -976,7 +1047,7 @@ pub fn run_stage7_headless_benchmarks(
     };
 
     let mut cef_app = BanyuxCefApp::new(
-        engine,
+        engine.clone(),
         default_profile.id,
         false,
         "banyux://newtab".to_string(),
@@ -998,6 +1069,8 @@ pub fn run_stage7_headless_benchmarks(
     }
 
     run_message_loop();
+    engine.release_all_cef_refs();
+    drop(cef_app);
     shutdown();
 
     stop_srv.store(true, Ordering::Relaxed);

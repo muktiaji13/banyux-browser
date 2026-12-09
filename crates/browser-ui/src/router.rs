@@ -328,7 +328,13 @@ impl WebUiRouter {
                 };
                 UiResponse::html_ok(
                     &nonce,
-                    pages::render_history_page(&cfg, &entries, &nonce, tok_opt),
+                    pages::render_history_page_scoped(
+                        &cfg,
+                        req.is_private,
+                        &entries,
+                        &nonce,
+                        tok_opt,
+                    ),
                 )
             }
             "profiles" => {
@@ -364,22 +370,27 @@ impl WebUiRouter {
                 let (domain_rules, _) = self.core.adblock.rule_counts();
                 let blocked_cnt = self.core.adblock.blocked_requests_count();
                 let allowlist = self.core.adblock.list_allowlisted_hosts();
-                let perms = if req.is_private {
-                    Vec::new()
-                } else {
-                    self.core
-                        .permissions
-                        .list_permissions(req.profile_id)
-                        .unwrap_or_default()
+                let perms = self
+                    .core
+                    .permissions
+                    .list_permissions_scoped(req.profile_id, req.is_private)
+                    .unwrap_or_default();
+                let confirm_proto = query_param(&query, "confirm_protocol");
+                let confirm_origin = query_param(&query, "origin");
+                let pending = match (confirm_proto.as_deref(), confirm_origin.as_deref()) {
+                    (Some(s), Some(o)) if !s.is_empty() && !o.is_empty() => Some((s, o)),
+                    _ => None,
                 };
                 UiResponse::html_ok(
                     &nonce,
-                    pages::render_privacy_page(
+                    pages::render_privacy_page_with_prompt(
                         &cfg,
+                        req.is_private,
                         domain_rules,
                         blocked_cnt,
                         &allowlist,
                         &perms,
+                        pending,
                         &nonce,
                         tok_opt,
                     ),
@@ -525,13 +536,21 @@ impl WebUiRouter {
             }
             "history/delete" => {
                 let payload: IdPayload = parse_json(&req.body)?;
-                let deleted = self.core.history.delete_entry(req.profile_id, payload.id)?;
+                let deleted = if req.is_private {
+                    false
+                } else {
+                    self.core.history.delete_entry(req.profile_id, payload.id)?
+                };
                 Ok(UiResponse::json_ok(
                     &serde_json::json!({ "ok": true, "deleted": deleted }),
                 ))
             }
             "history/clear" => {
-                let cleared = self.core.history.clear_all(req.profile_id)?;
+                let cleared = if req.is_private {
+                    0
+                } else {
+                    self.core.history.clear_all(req.profile_id)?
+                };
                 Ok(UiResponse::json_ok(
                     &serde_json::json!({ "ok": true, "cleared": cleared }),
                 ))
@@ -659,7 +678,10 @@ impl WebUiRouter {
                 })))
             }
             "privacy/permissions-list" => {
-                let items = self.core.permissions.list_permissions(req.profile_id)?;
+                let items = self
+                    .core
+                    .permissions
+                    .list_permissions_scoped(req.profile_id, req.is_private)?;
                 Ok(UiResponse::json_ok(
                     &serde_json::json!({ "ok": true, "items": items }),
                 ))
@@ -684,8 +706,9 @@ impl WebUiRouter {
             }
             "privacy/permission-revoke" => {
                 let payload: PermissionRevokePayload = parse_json(&req.body)?;
-                let revoked = self.core.permissions.revoke_permission(
+                let revoked = self.core.permissions.revoke_permission_scoped(
                     req.profile_id,
+                    req.is_private,
                     &payload.origin,
                     &payload.permission_type,
                 )?;

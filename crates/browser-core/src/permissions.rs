@@ -307,8 +307,23 @@ impl PermissionService {
         raw_origin: &str,
         permission_type: &str,
     ) -> Result<bool, BrowserError> {
+        self.revoke_permission_scoped(profile_id, false, raw_origin, permission_type)
+    }
+
+    pub fn revoke_permission_scoped(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+        raw_origin: &str,
+        permission_type: &str,
+    ) -> Result<bool, BrowserError> {
         let (origin, _) = normalize_permission_origin(raw_origin)?;
         let key_owned = permission_type.trim().to_ascii_lowercase();
+        if is_private {
+            return Ok(self
+                .private_sessions
+                .revoke_ephemeral_permission(profile_id, &origin, &key_owned));
+        }
         self.storage.call(move |db| {
             let deleted = db
                 .conn()
@@ -328,6 +343,32 @@ impl PermissionService {
         &self,
         profile_id: i64,
     ) -> Result<Vec<SitePermissionRecord>, BrowserError> {
+        self.list_permissions_scoped(profile_id, false)
+    }
+
+    pub fn list_permissions_scoped(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+    ) -> Result<Vec<SitePermissionRecord>, BrowserError> {
+        if is_private {
+            let items = self.private_sessions.list_ephemeral_permissions(profile_id);
+            let mut out = Vec::with_capacity(items.len());
+            for (idx, (origin, permission_type, dec_raw)) in items.into_iter().enumerate() {
+                let dec = PermissionDecision::parse_lossy(&dec_raw);
+                if dec != PermissionDecision::Ask {
+                    out.push(SitePermissionRecord {
+                        id: (idx + 1) as i64,
+                        profile_id,
+                        origin,
+                        permission_type,
+                        decision: dec,
+                        updated_at: unix_timestamp_secs(),
+                    });
+                }
+            }
+            return Ok(out);
+        }
         self.storage.call(move |db| {
             let mut stmt = db
                 .conn()
@@ -363,5 +404,156 @@ impl PermissionService {
             }
             Ok(out)
         })
+    }
+
+    pub fn evaluate_permission_bundle(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+        raw_origin: &str,
+        kinds: &[PermissionKind],
+        has_unmapped_bits: bool,
+        has_user_gesture_or_foreground: bool,
+    ) -> PermissionDecision {
+        let Ok((_, is_secure)) = normalize_permission_origin(raw_origin) else {
+            return PermissionDecision::Deny;
+        };
+        if kinds.is_empty() && !has_unmapped_bits {
+            return PermissionDecision::Deny;
+        }
+        if has_unmapped_bits && !is_secure {
+            return PermissionDecision::Deny;
+        }
+
+        let mut any_ask = has_unmapped_bits;
+        for kind in kinds {
+            match self.evaluate_permission(
+                profile_id,
+                is_private,
+                raw_origin,
+                kind,
+                has_user_gesture_or_foreground,
+            ) {
+                PermissionDecision::Deny => return PermissionDecision::Deny,
+                PermissionDecision::Ask => any_ask = true,
+                PermissionDecision::Allow => {}
+            }
+        }
+
+        if any_ask {
+            if has_user_gesture_or_foreground {
+                PermissionDecision::Ask
+            } else {
+                PermissionDecision::Deny
+            }
+        } else {
+            PermissionDecision::Allow
+        }
+    }
+
+    /// Evaluates CEF `cef_media_access_permission_types_t` bitmask (`OnRequestMediaAccessPermission`).
+    pub fn evaluate_cef_media_permission_mask(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+        raw_origin: &str,
+        requested_permissions: u32,
+        has_user_gesture_or_foreground: bool,
+    ) -> PermissionDecision {
+        const MEDIA_DEVICE_AUDIO: u32 = 1 << 0;
+        const MEDIA_DEVICE_VIDEO: u32 = 1 << 1;
+        const MEDIA_DESKTOP_AUDIO: u32 = 1 << 2;
+        const MEDIA_DESKTOP_VIDEO: u32 = 1 << 3;
+        const KNOWN_MEDIA_MASK: u32 =
+            MEDIA_DEVICE_AUDIO | MEDIA_DEVICE_VIDEO | MEDIA_DESKTOP_AUDIO | MEDIA_DESKTOP_VIDEO;
+
+        if requested_permissions == 0 {
+            return PermissionDecision::Deny;
+        }
+
+        let mut kinds = Vec::with_capacity(3);
+        if (requested_permissions & MEDIA_DEVICE_AUDIO) != 0 {
+            kinds.push(PermissionKind::Microphone);
+        }
+        if (requested_permissions & MEDIA_DEVICE_VIDEO) != 0 {
+            kinds.push(PermissionKind::Camera);
+        }
+        if (requested_permissions & (MEDIA_DESKTOP_AUDIO | MEDIA_DESKTOP_VIDEO)) != 0 {
+            kinds.push(PermissionKind::ScreenCapture);
+        }
+        let has_unmapped = (requested_permissions & !KNOWN_MEDIA_MASK) != 0;
+
+        self.evaluate_permission_bundle(
+            profile_id,
+            is_private,
+            raw_origin,
+            &kinds,
+            has_unmapped,
+            has_user_gesture_or_foreground,
+        )
+    }
+
+    /// Evaluates CEF `cef_permission_request_types_t` bitmask (`OnShowPermissionPrompt`).
+    pub fn evaluate_cef_permission_prompt_mask(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+        raw_origin: &str,
+        requested_permissions: u32,
+        has_user_gesture_or_foreground: bool,
+    ) -> PermissionDecision {
+        const PERM_CAMERA_PTZ: u32 = 1 << 1;
+        const PERM_CAMERA_STREAM: u32 = 1 << 2;
+        const PERM_CLIPBOARD: u32 = 1 << 4;
+        const PERM_GEOLOCATION: u32 = 1 << 8;
+        const PERM_MIC_STREAM: u32 = 1 << 12;
+        const PERM_MIDI_SYSEX: u32 = 1 << 13;
+        const PERM_NOTIFICATIONS: u32 = 1 << 15;
+        const PERM_WINDOW_MANAGEMENT: u32 = 1 << 23;
+        const KNOWN_PROMPT_MASK: u32 = PERM_CAMERA_PTZ
+            | PERM_CAMERA_STREAM
+            | PERM_CLIPBOARD
+            | PERM_GEOLOCATION
+            | PERM_MIC_STREAM
+            | PERM_MIDI_SYSEX
+            | PERM_NOTIFICATIONS
+            | PERM_WINDOW_MANAGEMENT;
+
+        if requested_permissions == 0 {
+            return PermissionDecision::Deny;
+        }
+
+        let mut kinds = Vec::with_capacity(4);
+        if (requested_permissions & (PERM_CAMERA_PTZ | PERM_CAMERA_STREAM)) != 0 {
+            kinds.push(PermissionKind::Camera);
+        }
+        if (requested_permissions & PERM_CLIPBOARD) != 0 {
+            kinds.push(PermissionKind::Clipboard);
+        }
+        if (requested_permissions & PERM_GEOLOCATION) != 0 {
+            kinds.push(PermissionKind::Geolocation);
+        }
+        if (requested_permissions & PERM_MIC_STREAM) != 0 {
+            kinds.push(PermissionKind::Microphone);
+        }
+        if (requested_permissions & PERM_MIDI_SYSEX) != 0 {
+            kinds.push(PermissionKind::Midi);
+        }
+        if (requested_permissions & PERM_NOTIFICATIONS) != 0 {
+            kinds.push(PermissionKind::Notifications);
+        }
+        if (requested_permissions & PERM_WINDOW_MANAGEMENT) != 0 {
+            kinds.push(PermissionKind::ScreenCapture);
+        }
+        let has_unmapped = (requested_permissions & !KNOWN_PROMPT_MASK) != 0;
+
+        self.evaluate_permission_bundle(
+            profile_id,
+            is_private,
+            raw_origin,
+            &kinds,
+            has_unmapped,
+            has_user_gesture_or_foreground,
+        )
     }
 }

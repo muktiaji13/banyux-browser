@@ -61,7 +61,7 @@ pub fn render_shell_document(
            <meta charset=\"utf-8\">\n\
            <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
            <link rel=\"icon\" type=\"image/svg+xml\" href=\"{favicon}\">\n\
-           <title>{title} — BANYUX Browser</title>\n\
+           <title>{title} - BANYUX Browser</title>\n\
            <style nonce=\"{nonce}\">{css}</style>\n\
          </head>\n\
          <body>\n\
@@ -113,7 +113,7 @@ pub fn render_newtab_page(
 ) -> String {
     let private_banner = if is_private {
         "<div class=\"notice private\" role=\"status\">\
-           <strong>Private Browsing Session</strong> — Local browsing history, cookies, site storage, and cache \
+           <strong>Private Browsing Session</strong> - Local browsing history, cookies, site storage, and cache \
            are isolated in RAM and cleared once all private windows for this profile close. \
            Private browsing does not make you anonymous to websites you visit, your network administrator, or your ISP.\
          </div>"
@@ -187,7 +187,7 @@ pub fn render_newtab_page(
     }
     if bm_items.is_empty() {
         bm_items.push_str(
-            "<li class=\"muted\">No bookmarks yet — click the ☆ star in the top address bar (Ctrl+D) to save any page.</li>",
+            "<li class=\"muted\">No bookmarks yet - click the ☆ star in the top address bar (Ctrl+D) to save any page.</li>",
         );
     }
 
@@ -296,7 +296,7 @@ pub fn render_bookmarks_page(
         let kind = if node.is_folder { "Folder" } else { "Link" };
         let url_cell = match &node.url {
             Some(u) => format!("<a href=\"{}\">{}</a>", html_escape(u), html_escape(u)),
-            None => "<span class=\"muted\">—</span>".to_string(),
+            None => "<span class=\"muted\">-</span>".to_string(),
         };
         rows.push_str(&format!(
             "<tr>\
@@ -413,7 +413,7 @@ pub fn render_history_page_scoped(
     }
     if rows.is_empty() {
         let msg = if is_private {
-            "Private Browsing is active — browsing history is isolated in RAM and never written to SQLite."
+            "Private Browsing is active - browsing history is isolated in RAM and never written to SQLite."
         } else {
             "No browsing history recorded for this profile."
         };

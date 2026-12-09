@@ -1,4 +1,4 @@
-# BANYUX Browser — Site Permissions & External Protocol Policy
+# BANYUX Browser - Site Permissions & External Protocol Policy
 
 ## 1. Managed Permission Categories
 

@@ -4,23 +4,19 @@
 use crate::sandbox_audit::{
     inspect_process_tree_sandboxes, read_pid_rss_and_pss_kib, RendererSandboxReport,
 };
+use crate::scheme_handler::BANYUX_SCHEME_OPTIONS;
+use browser_common::paths::locate_cef_runtime_dir;
 use cef::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-
-const BANYUX_SCHEME_OPTIONS: i32 = (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_STANDARD as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_SECURE as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_DISPLAY_ISOLATED as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_CORS_ENABLED as i32)
-    | (sys::cef_scheme_options_t::CEF_SCHEME_OPTION_FETCH_ENABLED as i32);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Stage0Report {
@@ -60,25 +56,6 @@ struct JsPocPayload {
     content: String,
     sw: String,
     apis: String,
-}
-
-fn resolve_cef_resources_dir(helper_bin: &Path) -> Option<PathBuf> {
-    if let Some(dir) = helper_bin.parent() {
-        if dir.join("resources.pak").is_file() && dir.join("locales").is_dir() {
-            return Some(dir.to_path_buf());
-        }
-    }
-    if let Ok(cef_env) = std::env::var("CEF_PATH") {
-        let base = PathBuf::from(cef_env);
-        let versioned = base.join("158.0.7/cef_linux_x86_64");
-        if versioned.join("resources.pak").is_file() {
-            return Some(versioned);
-        }
-        if base.join("resources.pak").is_file() {
-            return Some(base);
-        }
-    }
-    None
 }
 
 fn spawn_local_test_http_server(
@@ -525,7 +502,7 @@ pub fn run_stage0_headless_verification(
         log_severity: LogSeverity::WARNING,
         ..Default::default()
     };
-    if let Some(res_dir) = resolve_cef_resources_dir(helper_bin) {
+    if let Some(res_dir) = locate_cef_runtime_dir(Some(helper_bin)) {
         let locales_dir = res_dir.join("locales");
         settings.resources_dir_path = CefString::from(res_dir.to_string_lossy().as_ref());
         settings.locales_dir_path = CefString::from(locales_dir.to_string_lossy().as_ref());

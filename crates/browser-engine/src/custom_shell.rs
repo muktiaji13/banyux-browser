@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 //
-// Custom BANYUX Browser Native Window Shell (CEF Views + Rust).
-// Provides a distinctive BANYUX OS two-deck chrome (Top Command/Omnibox Deck + Second-Row Pill Tab Rail),
-// a custom BANYUX 3-Dot (`⋮`) Menu (`CefMenuButton` + `CefMenuModel`), true `org.banyux.Browser`
-// X11/Wayland window class + embedded BANYUX Blue PNG icons, full keyboard accelerators, and an
-// ultra-low-memory 1-BrowserView virtual tab deck that avoids Chromium multi-BrowserView widget crashes.
+// Custom BANYUX Browser window shell built on CEF Views.
+// Chromium 158's ChromeBrowserView ties ScopedUnownedUserData to its top-level views::Widget,
+// so each CefWindow hosts one CefBrowserView while Rust manages virtual tab slots in the pill bar.
 
 use crate::client_handlers::BanyuxClient;
 use crate::window_manager::{spawn_chrome_window, EngineContext};
@@ -19,7 +17,6 @@ const BANYUX_ICON_32_PNG: &[u8] =
 const BANYUX_ICON_128_PNG: &[u8] =
     include_bytes!("../../../resources/icons/hicolor/128x128/apps/org.banyux.Browser.png");
 
-// BANYUX OS Signature ARGB Palette
 const COL_BG_DEEP: u32 = 0xFF0B_1220;
 const COL_BG_RAIL: u32 = 0xFF11_1827;
 const COL_SURFACE_BTN: u32 = 0xFF1E_293B;
@@ -32,7 +29,7 @@ const COL_TEXT_BRIGHT: u32 = 0xFFF8_FAFC;
 const COL_TEXT_MUTED: u32 = 0xFF94_A3B8;
 const COL_TEXT_DISABLED: u32 = 0xFF47_5569;
 
-// Custom BANYUX Menu & Accelerator Command IDs (>= MENU_ID_USER_FIRST = 26500)
+// Custom command IDs (>= MENU_ID_USER_FIRST = 26500)
 pub const CMD_NEW_TAB: c_int = 27001;
 pub const CMD_CLOSE_TAB: c_int = 27002;
 pub const CMD_REOPEN_TAB: c_int = 27003;
@@ -54,7 +51,7 @@ const CMD_OPEN_EXTENSIONS_BANYUX: c_int = 27023;
 const CMD_OPEN_EXTENSIONS_CHROME: c_int = 27024;
 const CMD_OPEN_PRIVACY: c_int = 27025;
 const CMD_OPEN_PROFILES: c_int = 27026;
-const CMD_OPEN_DIAGNOSTICS: c_int = 27027;
+pub const CMD_OPEN_DIAGNOSTICS: c_int = 27027;
 const CMD_OPEN_SETTINGS: c_int = 27028;
 const CMD_OPEN_ABOUT: c_int = 27029;
 const CMD_SUBMENU_EXTENSIONS: c_int = 27030;
@@ -64,8 +61,9 @@ const CMD_ZOOM_OUT: c_int = 27041;
 const CMD_ZOOM_RESET: c_int = 27042;
 const CMD_PRINT: c_int = 27043;
 const CMD_DEVTOOLS: c_int = 27044;
+pub const CMD_TOGGLE_FULLSCREEN: c_int = 27045;
 
-const CUSTOM_MENU_TOTAL_ITEMS: usize = 18;
+const CUSTOM_MENU_TOTAL_ITEMS: usize = 19;
 
 #[derive(Clone)]
 struct VirtualTabSlot {
@@ -131,11 +129,19 @@ impl VirtualTabSlot {
     }
 }
 
+#[derive(Clone)]
+struct TabPillViews {
+    select_btn: LabelButton,
+    close_btn: LabelButton,
+}
+
 #[derive(Default)]
 struct ShellUiWidgets {
     window: Option<Window>,
     browser_view: Option<BrowserView>,
+    cmd_panel: Option<Panel>,
     tab_strip_panel: Option<Panel>,
+    tab_pills: Vec<TabPillViews>,
     back_btn: Option<LabelButton>,
     fwd_btn: Option<LabelButton>,
     reload_btn: Option<LabelButton>,
@@ -149,6 +155,7 @@ struct ShellMutableData {
     widgets: ShellUiWidgets,
     browser_id: Option<i32>,
     window_closing: bool,
+    fullscreen_active: bool,
     tabs: Vec<VirtualTabSlot>,
     active_tab_id: u64,
 }
@@ -161,6 +168,49 @@ pub struct BanyuxShellController {
     initial_tab_id: u64,
     initial_url: String,
     inner: Mutex<ShellMutableData>,
+}
+
+#[derive(Clone)]
+enum ShellUiAction {
+    ExecuteCommand(c_int),
+    SelectSlot(usize),
+    CloseSlot(usize),
+    NavigateOmnibox(String),
+}
+
+// Views callbacks (ButtonDelegate::OnButtonPressed, MenuModelDelegate::ExecuteCommand,
+// TextfieldDelegate::OnKeyEvent) run while C++ widgets are still on the call stack.
+// Deferring shell mutations onto ThreadId::UI ensures the active CefButtonView or menu
+// unwinds completely before any state or layout update runs.
+wrap_task! {
+    struct DeferredShellActionTask {
+        shell: Arc<BanyuxShellController>,
+        action: ShellUiAction,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            match &self.action {
+                ShellUiAction::ExecuteCommand(cmd) => self.shell.execute_shell_command(*cmd),
+                ShellUiAction::SelectSlot(idx) => {
+                    if let Some(tab_id) = self.shell.tab_id_at_slot(*idx) {
+                        self.shell.switch_to_tab(tab_id);
+                    }
+                }
+                ShellUiAction::CloseSlot(idx) => {
+                    if let Some(tab_id) = self.shell.tab_id_at_slot(*idx) {
+                        self.shell.request_close_tab(tab_id);
+                    }
+                }
+                ShellUiAction::NavigateOmnibox(raw) => self.shell.navigate_omnibox_input(raw),
+            }
+        }
+    }
+}
+
+fn post_shell_action(shell: &Arc<BanyuxShellController>, action: ShellUiAction) {
+    let mut task = DeferredShellActionTask::new(shell.clone(), action);
+    let _ = post_task(ThreadId::UI, Some(&mut task));
 }
 
 wrap_task! {
@@ -339,6 +389,11 @@ impl BanyuxShellController {
         guard.tabs.len()
     }
 
+    fn tab_id_at_slot(&self, slot_index: usize) -> Option<u64> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.tabs.get(slot_index).map(|t| t.tab_id)
+    }
+
     pub fn can_active_tab_go_back(&self) -> bool {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -347,6 +402,32 @@ impl BanyuxShellController {
             .find(|t| t.tab_id == guard.active_tab_id)
             .map(|t| t.can_go_back())
             .unwrap_or(false)
+    }
+
+    #[doc(hidden)]
+    pub fn simulate_tab_strip_child_click(&self, child_idx: c_int) -> bool {
+        let (win, strip) = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let (Some(w), Some(s)) = (
+                guard.widgets.window.clone(),
+                guard.widgets.tab_strip_panel.clone(),
+            ) else {
+                return false;
+            };
+            (w, s)
+        };
+        let Some(child) = strip.child_view_at(child_idx) else {
+            return false;
+        };
+        let bounds = child.bounds_in_screen();
+        if bounds.width <= 0 || bounds.height <= 0 {
+            return false;
+        }
+        let cx = bounds.x + bounds.width / 2;
+        let cy = bounds.y + bounds.height / 2;
+        win.send_mouse_move(cx, cy);
+        win.send_mouse_events(MouseButtonType::LEFT, 1, 1);
+        true
     }
 
     fn default_newtab_url(&self) -> String {
@@ -408,7 +489,7 @@ impl BanyuxShellController {
         if let Some(mf) = self.active_browser().and_then(|b| b.main_frame()) {
             mf.load_url(Some(&CefString::from(target_url.as_str())));
         }
-        self.rebuild_tab_strip_and_sync_toolbar();
+        self.sync_tab_strip_and_toolbar(true);
         true
     }
 
@@ -437,7 +518,7 @@ impl BanyuxShellController {
                 }
             }
         }
-        self.rebuild_tab_strip_and_sync_toolbar();
+        self.sync_tab_strip_and_toolbar(true);
     }
 
     pub fn cycle_tab(self: &Arc<Self>, delta: isize) {
@@ -463,7 +544,7 @@ impl BanyuxShellController {
 
     pub fn request_close_tab(self: &Arc<Self>, target_tab_id: u64) {
         enum CloseAction {
-            CloseWholeWindow(Option<BrowserView>),
+            CloseWholeWindow,
             SwitchToRemaining {
                 new_active_id: u64,
                 load_url: Option<String>,
@@ -476,7 +557,7 @@ impl BanyuxShellController {
                 return;
             };
             if guard.tabs.len() <= 1 {
-                CloseAction::CloseWholeWindow(guard.widgets.browser_view.clone())
+                CloseAction::CloseWholeWindow
             } else {
                 let was_active = guard.active_tab_id == target_tab_id;
                 guard.tabs.remove(pos);
@@ -509,9 +590,7 @@ impl BanyuxShellController {
         };
 
         match action {
-            CloseAction::CloseWholeWindow(_bv_opt) => {
-                self.close_shell_window();
-            }
+            CloseAction::CloseWholeWindow => self.close_shell_window(),
             CloseAction::SwitchToRemaining {
                 new_active_id,
                 load_url,
@@ -529,7 +608,7 @@ impl BanyuxShellController {
                         }
                     }
                 }
-                self.rebuild_tab_strip_and_sync_toolbar();
+                self.sync_tab_strip_and_toolbar(true);
             }
         }
     }
@@ -570,7 +649,7 @@ impl BanyuxShellController {
                 return;
             }
         }
-        self.rebuild_tab_strip_and_sync_toolbar();
+        self.sync_tab_strip_and_toolbar(false);
     }
 
     pub fn update_tab_url(self: &Arc<Self>, _tab_id: u64, url: &str) {
@@ -581,7 +660,7 @@ impl BanyuxShellController {
                 slot.record_committed_url(url);
             }
         }
-        self.rebuild_tab_strip_and_sync_toolbar();
+        self.sync_tab_strip_and_toolbar(true);
     }
 
     pub fn update_tab_loading(
@@ -598,12 +677,44 @@ impl BanyuxShellController {
                 slot.is_loading = is_loading;
             }
         }
-        self.sync_toolbar_only();
+        self.sync_toolbar_only(false);
     }
 
-    fn sync_toolbar_only(&self) {
+    fn apply_fullscreen_chrome_visibility(&self, fullscreen: bool) {
+        let (win_opt, cmd_opt, strip_opt) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.window_closing {
+                return;
+            }
+            guard.fullscreen_active = fullscreen;
+            (
+                guard.widgets.window.clone(),
+                guard.widgets.cmd_panel.clone(),
+                guard.widgets.tab_strip_panel.clone(),
+            )
+        };
+        let vis = i32::from(!fullscreen);
+        if let Some(cmd) = cmd_opt {
+            cmd.set_visible(vis);
+        }
+        if let Some(strip) = strip_opt {
+            strip.set_visible(vis);
+        }
+        if let Some(win) = win_opt {
+            win.layout();
+        }
+        self.engine.record_event(&format!(
+            "FULLSCREEN_TRANSITION:fullscreen={}",
+            i32::from(fullscreen)
+        ));
+    }
+
+    fn sync_toolbar_only(&self, force_omnibox_url: bool) {
         let (active_opt, widgets_snap) = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.window_closing {
+                return;
+            }
             let active = guard
                 .tabs
                 .iter()
@@ -637,7 +748,7 @@ impl BanyuxShellController {
             let win_title = if active.title.trim().is_empty() {
                 suffix.to_string()
             } else {
-                format!("{} — {suffix}", active.title.trim())
+                format!("{} - {suffix}", active.title.trim())
             };
             win.set_title(Some(&CefString::from(win_title.as_str())));
         }
@@ -665,10 +776,15 @@ impl BanyuxShellController {
             reload.set_text(Some(&CefString::from(glyph)));
         }
         if let Some(omni) = omni_opt {
-            let shown = display_url_for_omnibox(&active.url);
-            omni.set_text(Some(&CefString::from(shown.as_str())));
-            let empty_range = Range { from: 0, to: 0 };
-            omni.apply_text_color(COL_TEXT_BRIGHT, Some(&empty_range));
+            if force_omnibox_url || omni.has_focus() == 0 {
+                let shown = display_url_for_omnibox(&active.url);
+                let cur = CefString::from(&omni.text()).to_string();
+                if cur != shown {
+                    omni.set_text(Some(&CefString::from(shown.as_str())));
+                    let empty_range = Range { from: 0, to: 0 };
+                    omni.apply_text_color(COL_TEXT_BRIGHT, Some(&empty_range));
+                }
+            }
         }
         if let Some(star) = star_opt {
             let is_bookmarked = !self.is_private
@@ -703,76 +819,104 @@ impl BanyuxShellController {
         }
     }
 
-    fn rebuild_tab_strip_and_sync_toolbar(self: &Arc<Self>) {
-        let (strip_opt, tabs_snap, active_id) = {
+    // Reuses pooled LabelButtons in place via set_visible(1/0) instead of calling
+    // remove_all_child_views(), preventing widget destruction while mouse events are in flight.
+    fn sync_tab_strip_and_toolbar(self: &Arc<Self>, force_omnibox_url: bool) {
+        let (strip_opt, tabs_snap, active_id, existing_len) = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.window_closing {
+                return;
+            }
             (
                 guard.widgets.tab_strip_panel.clone(),
                 guard.tabs.clone(),
                 guard.active_tab_id,
+                guard.widgets.tab_pills.len(),
             )
         };
 
         if let Some(strip) = strip_opt {
-            strip.remove_all_child_views();
-
-            for slot in &tabs_snap {
-                let is_active = slot.tab_id == active_id;
-                let pill_bg = if is_active {
-                    if self.is_private {
-                        COL_PRIVATE_INDIGO
-                    } else {
-                        COL_BRAND_BLUE
+            if tabs_snap.len() > existing_len {
+                let mut newly_created = Vec::new();
+                for slot_idx in existing_len..tabs_snap.len() {
+                    let mut sel_del = TabSlotSelectDelegate::new(self.clone(), slot_idx);
+                    let mut cls_del = TabSlotCloseDelegate::new(self.clone(), slot_idx);
+                    let sel_opt =
+                        label_button_create(Some(&mut sel_del), Some(&CefString::from("New Tab")));
+                    let cls_opt =
+                        label_button_create(Some(&mut cls_del), Some(&CefString::from("\u{00D7}")));
+                    if let (Some(sel_btn), Some(cls_btn)) = (sel_opt, cls_opt) {
+                        style_nav_button(&sel_btn, COL_SURFACE_BTN, COL_TEXT_MUTED, 118, 28, "");
+                        style_nav_button(
+                            &cls_btn,
+                            COL_SURFACE_BTN,
+                            COL_TEXT_MUTED,
+                            26,
+                            28,
+                            "Tutup Tab (Ctrl+W)",
+                        );
+                        let insert_pos = (slot_idx * 2) as c_int;
+                        let mut v_sel = View::from(&sel_btn);
+                        strip.add_child_view_at(Some(&mut v_sel), insert_pos);
+                        let mut v_cls = View::from(&cls_btn);
+                        strip.add_child_view_at(Some(&mut v_cls), insert_pos + 1);
+                        newly_created.push(TabPillViews {
+                            select_btn: sel_btn,
+                            close_btn: cls_btn,
+                        });
                     }
-                } else {
-                    COL_SURFACE_BTN
-                };
-                let pill_fg = if is_active {
-                    COL_TEXT_BRIGHT
-                } else {
-                    COL_TEXT_MUTED
-                };
-                let label = compact_tab_label(&slot.title, &slot.url, is_active);
-
-                let mut tab_del = TabSelectButtonDelegate::new(self.clone(), slot.tab_id);
-                if let Some(tab_btn) =
-                    label_button_create(Some(&mut tab_del), Some(&CefString::from(label.as_str())))
-                {
-                    style_nav_button(&tab_btn, pill_bg, pill_fg, 118, 28, &slot.url);
-                    let mut v = View::from(&tab_btn);
-                    strip.add_child_view(Some(&mut v));
                 }
-
-                let mut close_del = TabCloseButtonDelegate::new(self.clone(), slot.tab_id);
-                if let Some(close_btn) =
-                    label_button_create(Some(&mut close_del), Some(&CefString::from("\u{00D7}")))
-                {
-                    style_nav_button(&close_btn, pill_bg, pill_fg, 26, 28, "Tutup Tab (Ctrl+W)");
-                    let mut v = View::from(&close_btn);
-                    strip.add_child_view(Some(&mut v));
+                if !newly_created.is_empty() {
+                    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.widgets.tab_pills.extend(newly_created);
                 }
             }
 
-            let mut add_del = CommandButtonDelegate::new(self.clone(), CMD_NEW_TAB);
-            if let Some(add_btn) =
-                label_button_create(Some(&mut add_del), Some(&CefString::from(" + Tab ")))
-            {
-                style_nav_button(
-                    &add_btn,
-                    COL_ACCENT_SKY,
-                    COL_TEXT_BRIGHT,
-                    58,
-                    28,
-                    "Tab Baru (Ctrl+T)",
-                );
-                let mut v = View::from(&add_btn);
-                strip.add_child_view(Some(&mut v));
+            let pills_snap = {
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard.widgets.tab_pills.clone()
+            };
+
+            for (idx, pill) in pills_snap.iter().enumerate() {
+                if let Some(slot) = tabs_snap.get(idx) {
+                    let is_active = slot.tab_id == active_id;
+                    let pill_bg = if is_active {
+                        if self.is_private {
+                            COL_PRIVATE_INDIGO
+                        } else {
+                            COL_BRAND_BLUE
+                        }
+                    } else {
+                        COL_SURFACE_BTN
+                    };
+                    let pill_fg = if is_active {
+                        COL_TEXT_BRIGHT
+                    } else {
+                        COL_TEXT_MUTED
+                    };
+                    let label = compact_tab_label(&slot.title, &slot.url, is_active);
+
+                    pill.select_btn
+                        .set_text(Some(&CefString::from(label.as_str())));
+                    pill.select_btn.set_background_color(pill_bg);
+                    pill.select_btn.set_enabled_text_colors(pill_fg);
+                    pill.select_btn
+                        .set_tooltip_text(Some(&CefString::from(slot.url.as_str())));
+                    pill.select_btn.set_visible(1);
+
+                    pill.close_btn.set_background_color(pill_bg);
+                    pill.close_btn.set_enabled_text_colors(pill_fg);
+                    pill.close_btn.set_visible(1);
+                } else {
+                    pill.select_btn.set_visible(0);
+                    pill.close_btn.set_visible(0);
+                }
             }
 
             strip.layout();
         }
 
-        self.sync_toolbar_only();
+        self.sync_toolbar_only(force_omnibox_url);
     }
 
     pub fn navigate_omnibox_input(&self, raw_input: &str) {
@@ -831,7 +975,7 @@ impl BanyuxShellController {
                         if let Some(mf) = self.active_browser().and_then(|b| b.main_frame()) {
                             mf.load_url(Some(&CefString::from(restored.url.as_str())));
                         }
-                        self.rebuild_tab_strip_and_sync_toolbar();
+                        self.sync_tab_strip_and_toolbar(true);
                     }
                 }
             }
@@ -865,7 +1009,7 @@ impl BanyuxShellController {
                     if let Some(mf) = self.active_browser().and_then(|b| b.main_frame()) {
                         mf.load_url(Some(&CefString::from(target_url.as_str())));
                     }
-                    self.sync_toolbar_only();
+                    self.sync_toolbar_only(true);
                 }
             }
             CMD_FORWARD => {
@@ -886,7 +1030,7 @@ impl BanyuxShellController {
                     if let Some(mf) = self.active_browser().and_then(|b| b.main_frame()) {
                         mf.load_url(Some(&CefString::from(target_url.as_str())));
                     }
-                    self.sync_toolbar_only();
+                    self.sync_toolbar_only(true);
                 }
             }
             CMD_RELOAD => {
@@ -961,7 +1105,7 @@ impl BanyuxShellController {
                             &url,
                         );
                     }
-                    self.sync_toolbar_only();
+                    self.sync_toolbar_only(false);
                 }
             }
             CMD_NEW_WINDOW => {
@@ -1018,6 +1162,18 @@ impl BanyuxShellController {
                     }
                 }
             }
+            CMD_TOGGLE_FULLSCREEN => {
+                let (win_opt, cur_tracked) = {
+                    let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    (guard.widgets.window.clone(), guard.fullscreen_active)
+                };
+                if let Some(win) = win_opt {
+                    let currently_fs = cur_tracked || (win.is_fullscreen() != 0);
+                    let next_fs = !currently_fs;
+                    win.set_fullscreen(i32::from(next_fs));
+                    self.apply_fullscreen_chrome_visibility(next_fs);
+                }
+            }
             _ => {}
         }
     }
@@ -1033,37 +1189,37 @@ wrap_button_delegate! {
 
     impl ButtonDelegate {
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
-            self.shell.execute_shell_command(self.command_id);
+            post_shell_action(&self.shell, ShellUiAction::ExecuteCommand(self.command_id));
         }
     }
 }
 
 wrap_button_delegate! {
-    struct TabSelectButtonDelegate {
+    struct TabSlotSelectDelegate {
         shell: Arc<BanyuxShellController>,
-        tab_id: u64,
+        slot_index: usize,
     }
 
     impl ViewDelegate {}
 
     impl ButtonDelegate {
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
-            self.shell.switch_to_tab(self.tab_id);
+            post_shell_action(&self.shell, ShellUiAction::SelectSlot(self.slot_index));
         }
     }
 }
 
 wrap_button_delegate! {
-    struct TabCloseButtonDelegate {
+    struct TabSlotCloseDelegate {
         shell: Arc<BanyuxShellController>,
-        tab_id: u64,
+        slot_index: usize,
     }
 
     impl ViewDelegate {}
 
     impl ButtonDelegate {
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
-            self.shell.request_close_tab(self.tab_id);
+            post_shell_action(&self.shell, ShellUiAction::CloseSlot(self.slot_index));
         }
     }
 }
@@ -1088,7 +1244,7 @@ wrap_textfield_delegate! {
                 && ev.windows_key_code == 13
             {
                 let raw = CefString::from(&tf.text()).to_string();
-                self.shell.navigate_omnibox_input(&raw);
+                post_shell_action(&self.shell, ShellUiAction::NavigateOmnibox(raw));
                 return 1;
             }
             0
@@ -1108,7 +1264,7 @@ wrap_menu_model_delegate! {
             command_id: c_int,
             _event_flags: EventFlags,
         ) {
-            self.shell.execute_shell_command(command_id);
+            post_shell_action(&self.shell, ShellUiAction::ExecuteCommand(command_id));
         }
     }
 }
@@ -1180,6 +1336,10 @@ fn build_banyux_three_dot_menu(shell: &Arc<BanyuxShellController>) -> Option<Men
     );
 
     let _ = model.add_separator();
+    let _ = model.add_item(
+        CMD_TOGGLE_FULLSCREEN,
+        Some(&CefString::from("Layar Penuh (Fullscreen)\tF11")),
+    );
     let _ = model.add_item(
         CMD_ZOOM_IN,
         Some(&CefString::from("Perbesar Tampilan (+)\tCtrl++")),
@@ -1274,6 +1434,7 @@ fn register_window_accelerators(win: &Window) {
     win.set_accelerator(CMD_FOCUS_OMNIBOX, b'L' as c_int, 0, 1, 0, 1);
     win.set_accelerator(CMD_NEW_WINDOW, b'N' as c_int, 0, 1, 0, 1);
     win.set_accelerator(CMD_NEW_PRIVATE_WINDOW, b'N' as c_int, 1, 1, 0, 1);
+    win.set_accelerator(CMD_TOGGLE_FULLSCREEN, 122, 0, 0, 0, 1);
     win.set_accelerator(CMD_DEVTOOLS, 123, 0, 0, 0, 1);
     win.set_accelerator(CMD_RELOAD, 116, 0, 0, 0, 1);
 
@@ -1306,6 +1467,9 @@ wrap_window_delegate! {
 
     impl PanelDelegate {}
 
+    // Note: cef-rs generates `Default::default()` (0 / false) for C++ WindowDelegate methods
+    // that lack `default_retval` annotations, so resize, maximize, minimize, and standard
+    // window buttons must explicitly return 1 here.
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(win) = window.cloned() else {
@@ -1338,7 +1502,6 @@ wrap_window_delegate! {
             };
             let root_box = win.set_to_box_layout(Some(&root_box_settings));
 
-            // 1. Top Command & Omnibox Deck (BANYUX Deep Midnight Chrome)
             let cmd_panel_opt = panel_create(None);
             let mut back_btn_opt = None;
             let mut fwd_btn_opt = None;
@@ -1347,7 +1510,7 @@ wrap_window_delegate! {
             let mut star_btn_opt = None;
             let mut shield_btn_opt = None;
 
-            if let Some(cmd_panel) = cmd_panel_opt {
+            if let Some(cmd_panel) = &cmd_panel_opt {
                 cmd_panel.set_background_color(COL_BG_DEEP);
                 let cmd_box_settings = BoxLayoutSettings {
                     horizontal: 1,
@@ -1514,6 +1677,23 @@ wrap_window_delegate! {
                     shield_btn_opt = Some(btn);
                 }
 
+                let mut fs_del =
+                    CommandButtonDelegate::new(self.shell.clone(), CMD_TOGGLE_FULLSCREEN);
+                if let Some(btn) =
+                    label_button_create(Some(&mut fs_del), Some(&CefString::from(" \u{26F6} ")))
+                {
+                    style_nav_button(
+                        &btn,
+                        COL_SURFACE_BTN,
+                        COL_TEXT_BRIGHT,
+                        34,
+                        30,
+                        "Layar Penuh (F11)",
+                    );
+                    let mut v = View::from(&btn);
+                    cmd_panel.add_child_view(Some(&mut v));
+                }
+
                 let mut menu_del = BanyuxMenuButtonDelegate::new(self.shell.clone());
                 if let Some(mb) =
                     menu_button_create(Some(&mut menu_del), Some(&CefString::from(" \u{22EE} ")))
@@ -1530,11 +1710,10 @@ wrap_window_delegate! {
                     cmd_panel.add_child_view(Some(&mut v));
                 }
 
-                let mut cmd_view = View::from(&cmd_panel);
+                let mut cmd_view = View::from(cmd_panel);
                 win.add_child_view(Some(&mut cmd_view));
             }
 
-            // 2. Second-Row BANYUX Pill Tab Rail (Below Command Deck!)
             let tab_strip_opt = panel_create(None);
             if let Some(strip) = &tab_strip_opt {
                 strip.set_background_color(COL_BG_RAIL);
@@ -1552,11 +1731,27 @@ wrap_window_delegate! {
                     ..Default::default()
                 };
                 let _ = strip.set_to_box_layout(Some(&strip_box));
+
+                let mut add_del = CommandButtonDelegate::new(self.shell.clone(), CMD_NEW_TAB);
+                if let Some(add_btn) =
+                    label_button_create(Some(&mut add_del), Some(&CefString::from(" + Tab ")))
+                {
+                    style_nav_button(
+                        &add_btn,
+                        COL_ACCENT_SKY,
+                        COL_TEXT_BRIGHT,
+                        58,
+                        28,
+                        "Tab Baru (Ctrl+T)",
+                    );
+                    let mut v = View::from(&add_btn);
+                    strip.add_child_view(Some(&mut v));
+                }
+
                 let mut strip_view = View::from(strip);
                 win.add_child_view(Some(&mut strip_view));
             }
 
-            // 3. Single Active CefBrowserView Content Deck (1:1 Widget ownership, Flex = 1)
             let mut req_ctx = self
                 .shell
                 .engine
@@ -1585,7 +1780,9 @@ wrap_window_delegate! {
                 guard.widgets = ShellUiWidgets {
                     window: Some(win.clone()),
                     browser_view: bv_opt.clone(),
+                    cmd_panel: cmd_panel_opt,
                     tab_strip_panel: tab_strip_opt,
+                    tab_pills: Vec::new(),
                     back_btn: back_btn_opt,
                     fwd_btn: fwd_btn_opt,
                     reload_btn: reload_btn_opt,
@@ -1604,13 +1801,33 @@ wrap_window_delegate! {
             }
 
             register_window_accelerators(&win);
-            self.shell.rebuild_tab_strip_and_sync_toolbar();
+            self.shell.sync_tab_strip_and_toolbar(true);
 
+            let r_cap = self.can_resize(None);
+            let max_cap = self.can_maximize(None);
+            let min_cap = self.can_minimize(None);
+            self.shell.engine.record_event(&format!(
+                "CUSTOM_SHELL_WINDOW_CAPS:resize={r_cap}:maximize={max_cap}:minimize={min_cap}"
+            ));
             self.shell.engine.record_event(&format!(
                 "CUSTOM_SHELL_READY:wm_class=org.banyux.Browser:icon={icon_ok}:menu_items={CUSTOM_MENU_TOTAL_ITEMS}"
             ));
 
             win.show();
+        }
+
+        fn on_window_fullscreen_transition(
+            &self,
+            window: Option<&mut Window>,
+            is_completed: c_int,
+        ) {
+            if is_completed == 0 {
+                return;
+            }
+            if let Some(w) = window {
+                let is_fs = w.is_fullscreen() != 0;
+                self.shell.apply_fullscreen_chrome_visibility(is_fs);
+            }
         }
 
         fn on_window_closing(&self, _window: Option<&mut Window>) {
@@ -1635,6 +1852,22 @@ wrap_window_delegate! {
             }
         }
 
+        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> c_int {
+            1
+        }
+
+        fn can_resize(&self, _window: Option<&mut Window>) -> c_int {
+            1
+        }
+
+        fn can_maximize(&self, _window: Option<&mut Window>) -> c_int {
+            1
+        }
+
+        fn can_minimize(&self, _window: Option<&mut Window>) -> c_int {
+            1
+        }
+
         fn can_close(&self, _window: Option<&mut Window>) -> c_int {
             let bv_opt = {
                 let guard = self.shell.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1655,7 +1888,7 @@ wrap_window_delegate! {
         }
 
         fn on_accelerator(&self, _window: Option<&mut Window>, command_id: c_int) -> c_int {
-            self.shell.execute_shell_command(command_id);
+            post_shell_action(&self.shell, ShellUiAction::ExecuteCommand(command_id));
             1
         }
 

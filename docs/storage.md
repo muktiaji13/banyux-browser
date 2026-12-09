@@ -1,4 +1,4 @@
-# BANYUX Browser — Storage Architecture & WAL SQLite Schema
+# BANYUX Browser - Storage Architecture & WAL SQLite Schema
 
 ## 1. XDG Base Directory Layout
 
@@ -30,9 +30,9 @@ To ensure database queries never block CEF's UI or IO threads and prevent `SQLIT
 All seven application tables are indexed for the exact queries used by BANYUX Browser:
 
 1. **`profiles`:** `id`, `slug` (`UNIQUE`), `name`, `directory`, `created_at`, `updated_at`.
-2. **`bookmarks`:** `id`, `profile_id` (`FK -> profiles.id`), `parent_id` (`FK -> bookmarks.id`), `title`, `url`, `is_folder`, `position`, `created_at`, `updated_at` — indexed by `(profile_id, parent_id, position, id)`.
-3. **`history`:** `id`, `profile_id`, `url`, `title`, `visit_count`, `last_visited_at`, `UNIQUE(profile_id, url)` — indexed by `(profile_id, last_visited_at DESC)`.
-4. **`downloads`:** `id`, `profile_id`, `url`, `filename`, `destination`, `total_bytes`, `received_bytes`, `state`, `sha256`, `error_message`, `started_at`, `completed_at` — indexed by `(profile_id, started_at DESC, id DESC)`.
+2. **`bookmarks`:** `id`, `profile_id` (`FK -> profiles.id`), `parent_id` (`FK -> bookmarks.id`), `title`, `url`, `is_folder`, `position`, `created_at`, `updated_at` - indexed by `(profile_id, parent_id, position, id)`.
+3. **`history`:** `id`, `profile_id`, `url`, `title`, `visit_count`, `last_visited_at`, `UNIQUE(profile_id, url)` - indexed by `(profile_id, last_visited_at DESC)`.
+4. **`downloads`:** `id`, `profile_id`, `url`, `filename`, `destination`, `total_bytes`, `received_bytes`, `state`, `sha256`, `error_message`, `started_at`, `completed_at` - indexed by `(profile_id, started_at DESC, id DESC)`.
 5. **`settings`:** `key` (`PRIMARY KEY`), `value`, `updated_at`.
-6. **`site_permissions`:** `id`, `profile_id`, `origin`, `permission_type`, `decision`, `updated_at`, `UNIQUE(profile_id, origin, permission_type)` — indexed by `(profile_id, origin)`.
-7. **`closed_tabs`:** `id`, `profile_id`, `url`, `title`, `closed_at` — indexed by `(profile_id, closed_at DESC, id DESC)`.
+6. **`site_permissions`:** `id`, `profile_id`, `origin`, `permission_type`, `decision`, `updated_at`, `UNIQUE(profile_id, origin, permission_type)` - indexed by `(profile_id, origin)`.
+7. **`closed_tabs`:** `id`, `profile_id`, `url`, `title`, `closed_at` - indexed by `(profile_id, closed_at DESC, id DESC)`.

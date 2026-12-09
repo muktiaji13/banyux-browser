@@ -316,3 +316,53 @@ fn complete_eleven_doc_suite_and_prominent_readme_requirements_exist() {
         );
     }
 }
+
+fn collect_repo_text_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if matches!(name, ".git" | "target") {
+            continue;
+        }
+        if path.is_dir() {
+            collect_repo_text_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn repository_contains_zero_em_dash_characters() {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    collect_repo_text_files(&root, &mut files);
+    assert!(!files.is_empty());
+
+    let em_dash = '\u{2014}';
+    let html_named = concat!("&", "mdash;");
+    let html_num = concat!("&#", "8212;");
+    let mut offenders = Vec::new();
+    for path in files {
+        let Ok(txt) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if txt.contains(em_dash) || txt.contains(html_named) || txt.contains(html_num) {
+            offenders.push(
+                path.strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string(),
+            );
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "Found forbidden em-dash characters in repository files: {offenders:?}"
+    );
+}

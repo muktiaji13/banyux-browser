@@ -1,4 +1,4 @@
-# BANYUX Browser — Release Installation Guide
+# BANYUX Browser - Release Installation Guide
 
 **Application ID:** `org.banyux.Browser`  
 **Version:** `v0.1.0` (CEF `158.0.7` / Chromium `158.0.8127.108`)  
@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Before You Install — Linux Sandbox Requirement
+## 1. Before You Install - Linux Sandbox Requirement
 
 BANYUX Browser enforces Chromium's multi-process User-Namespace + Seccomp-BPF sandbox (`no_sandbox = 0`) and **never** runs as `root` or disables sandboxing.
 
@@ -15,7 +15,7 @@ BANYUX Browser enforces Chromium's multi-process User-Namespace + Seccomp-BPF sa
 
 ---
 
-## 2. Option A — Install `.deb` on BANYUX OS / Ubuntu 24.04 LTS (Recommended)
+## 2. Option A - Install `.deb` on BANYUX OS / Ubuntu 24.04 LTS (Recommended)
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
@@ -26,7 +26,7 @@ banyux-browser --doctor
 
 ---
 
-## 3. Option B — Install Portable `.tar.gz` Bundle
+## 3. Option B - Install Portable `.tar.gz` Bundle
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
@@ -41,7 +41,7 @@ banyux-browser --doctor
 
 ---
 
-## 4. Option C — Build & Install on Arch Linux (`PKGBUILD`)
+## 4. Option C - Build & Install on Arch Linux (`PKGBUILD`)
 
 ```bash
 cd packaging/arch

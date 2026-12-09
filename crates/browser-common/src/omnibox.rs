@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
-use crate::config::{AppConfig, SearchEnginePreset};
+use crate::config::{percent_decode_query_component, AppConfig, SearchEnginePreset};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,36 +156,6 @@ pub fn classify_omnibox_input(raw: &str, cfg: &AppConfig) -> OmniboxResolution {
     }
 }
 
-fn percent_decode_form_value(encoded: &str) -> String {
-    let bytes = encoded.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hi = (bytes[i + 1] as char).to_digit(16);
-                let lo = (bytes[i + 2] as char).to_digit(16);
-                if let (Some(h), Some(l)) = (hi, lo) {
-                    out.push(((h << 4) | l) as u8);
-                    i += 3;
-                } else {
-                    out.push(bytes[i]);
-                    i += 1;
-                }
-            }
-            other => {
-                out.push(other);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 pub fn rewrite_chromium_omnibox_search(
     nav_url: &str,
     is_generated_transition: bool,
@@ -215,7 +185,7 @@ pub fn rewrite_chromium_omnibox_search(
     for pair in query_part.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if k == "q" {
-            let decoded = percent_decode_form_value(v);
+            let decoded = percent_decode_query_component(v);
             let trimmed = decoded.trim();
             if !trimmed.is_empty() {
                 return Some(cfg.search_url_for_query(trimmed));

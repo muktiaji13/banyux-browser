@@ -1,4 +1,4 @@
-# BANYUX Browser — Security Model & Threat Mitigations
+# BANYUX Browser - Security Model & Threat Mitigations
 
 ## 1. Trust Boundaries
 

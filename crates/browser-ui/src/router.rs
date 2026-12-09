@@ -5,7 +5,9 @@ use crate::csrf::{
     generate_csp_nonce, is_trusted_banyux_origin, verify_banyux_api_request, CapabilityToken,
 };
 use crate::pages;
-use browser_common::config::{AppConfig, CustomSearchEngine, SearchEnginePreset, ThemeMode};
+use browser_common::config::{
+    percent_decode_query_component, AppConfig, CustomSearchEngine, SearchEnginePreset, ThemeMode,
+};
 use browser_common::error::BrowserError;
 use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
 use browser_core::downloads::{spawn_xdg_open_safe, DownloadControlAction, OpenDownloadResult};
@@ -216,34 +218,10 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if k == key {
-            return Some(percent_decode_simple(v));
+            return Some(percent_decode_query_component(v));
         }
     }
     None
-}
-
-fn percent_decode_simple(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut idx = 0;
-    while idx < bytes.len() {
-        if bytes[idx] == b'%' && idx + 2 < bytes.len() {
-            let hi = (bytes[idx + 1] as char).to_digit(16);
-            let lo = (bytes[idx + 2] as char).to_digit(16);
-            if let (Some(h), Some(l)) = (hi, lo) {
-                out.push(((h << 4) | l) as u8);
-                idx += 3;
-                continue;
-            }
-        } else if bytes[idx] == b'+' {
-            out.push(b' ');
-            idx += 1;
-            continue;
-        }
-        out.push(bytes[idx]);
-        idx += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 impl WebUiRouter {

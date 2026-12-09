@@ -131,3 +131,60 @@ impl BrowserPaths {
         Ok(candidate)
     }
 }
+
+pub fn locate_packaged_binary(name: &str) -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join(name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            if let Some(parent) = dir.parent() {
+                let target_sibling = parent.join(name);
+                if target_sibling.is_file() {
+                    return Some(target_sibling);
+                }
+                let lib_bin = parent.join("lib/banyux-browser").join(name);
+                if lib_bin.is_file() {
+                    return Some(lib_bin);
+                }
+            }
+        }
+    }
+    let sys_bin = PathBuf::from("/usr/lib/banyux-browser").join(name);
+    if sys_bin.is_file() {
+        return Some(sys_bin);
+    }
+    None
+}
+
+pub fn locate_cef_runtime_dir(helper_bin: Option<&Path>) -> Option<PathBuf> {
+    if let Some(helper) = helper_bin {
+        if let Some(dir) = helper.parent() {
+            if dir.join("libcef.so").is_file() && dir.join("resources.pak").is_file() {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cef_env) = std::env::var("CEF_PATH") {
+        let base = PathBuf::from(cef_env);
+        if base.join("libcef.so").is_file() && base.join("resources.pak").is_file() {
+            return Some(base);
+        }
+        let nested = base.join("158.0.7/cef_linux_x86_64");
+        if nested.join("libcef.so").is_file() && nested.join("resources.pak").is_file() {
+            return Some(nested);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let cache = PathBuf::from(home).join(".local/share/cef/158.0.7/cef_linux_x86_64");
+        if cache.join("libcef.so").is_file() && cache.join("resources.pak").is_file() {
+            return Some(cache);
+        }
+    }
+    let sys_dir = PathBuf::from("/usr/lib/banyux-browser");
+    if sys_dir.join("libcef.so").is_file() && sys_dir.join("resources.pak").is_file() {
+        return Some(sys_dir);
+    }
+    None
+}

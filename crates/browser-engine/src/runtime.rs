@@ -53,60 +53,11 @@ pub struct Stage6E2eReport {
 }
 
 pub fn locate_installed_helper_binary() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("banyux-browser-helper");
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-            if let Some(parent) = dir.parent() {
-                let target_sibling = parent.join("banyux-browser-helper");
-                if target_sibling.is_file() {
-                    return Some(target_sibling);
-                }
-                let lib_helper = parent.join("lib/banyux-browser/banyux-browser-helper");
-                if lib_helper.is_file() {
-                    return Some(lib_helper);
-                }
-            }
-        }
-    }
-    let usr_helper = PathBuf::from("/usr/lib/banyux-browser/banyux-browser-helper");
-    if usr_helper.is_file() {
-        return Some(usr_helper);
-    }
-    None
+    browser_common::paths::locate_packaged_binary("banyux-browser-helper")
 }
 
 pub fn locate_cef_runtime_dir(helper_bin: Option<&Path>) -> Option<PathBuf> {
-    if let Some(helper) = helper_bin {
-        if let Some(dir) = helper.parent() {
-            if dir.join("libcef.so").is_file() && dir.join("resources.pak").is_file() {
-                return Some(dir.to_path_buf());
-            }
-        }
-    }
-    if let Ok(cef_env) = std::env::var("CEF_PATH") {
-        let base = PathBuf::from(cef_env);
-        if base.join("libcef.so").is_file() && base.join("resources.pak").is_file() {
-            return Some(base);
-        }
-        let nested = base.join("158.0.7/cef_linux_x86_64");
-        if nested.join("libcef.so").is_file() && nested.join("resources.pak").is_file() {
-            return Some(nested);
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let user_cache = PathBuf::from(home).join(".local/share/cef/158.0.7/cef_linux_x86_64");
-        if user_cache.join("libcef.so").is_file() && user_cache.join("resources.pak").is_file() {
-            return Some(user_cache);
-        }
-    }
-    let sys_dir = PathBuf::from("/usr/lib/banyux-browser");
-    if sys_dir.join("libcef.so").is_file() && sys_dir.join("resources.pak").is_file() {
-        return Some(sys_dir);
-    }
-    None
+    browser_common::paths::locate_cef_runtime_dir(helper_bin)
 }
 
 type StartupUiHook = Arc<dyn Fn() + Send + Sync + 'static>;

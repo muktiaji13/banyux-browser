@@ -1,4 +1,4 @@
-# BANYUX Browser — Chromium & CEF Security Update Policy
+# BANYUX Browser - Chromium & CEF Security Update Policy
 
 ## 1. Why Engine Updates Are a Core Security Requirement
 

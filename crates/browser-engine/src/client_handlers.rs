@@ -3,10 +3,11 @@
 
 use crate::custom_shell::{post_open_tab_in_shell, CMD_BOOKMARK_PAGE, CMD_REOPEN_TAB};
 use crate::window_manager::{spawn_chrome_window, EngineContext};
+use browser_common::config::percent_encode_query_component;
 use browser_common::fs_safe::ensure_dir_no_symlink;
 use browser_common::logging::{sanitize_url_for_log, LogLevel};
 use browser_core::adblock::{BlockDecision, ResourceContext};
-use browser_core::downloads::{spawn_xdg_open_safe, DownloadState};
+use browser_core::downloads::DownloadState;
 use browser_core::navigation_policy::{evaluate_frame_navigation, BrowseInterceptDecision};
 use browser_core::permissions::PermissionDecision;
 use cef::*;
@@ -32,18 +33,6 @@ const IDC_MANAGE_EXTENSIONS: c_int = 40022;
 const PAGE_TRANSITION_CORE_MASK: u32 = 0xFF;
 const PAGE_TRANSITION_GENERATED: u32 = 5;
 
-fn percent_encode_query_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 16);
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 fn resolve_bound_tab_id(engine: &EngineContext, browser_id: Option<i32>, fallback: u64) -> u64 {
     browser_id
         .and_then(|id| engine.lookup_binding(id))
@@ -61,18 +50,34 @@ wrap_command_handler! {
     }
 
     impl CommandHandler {
+        fn is_chrome_app_menu_item_visible(
+            &self,
+            _browser: Option<&mut Browser>,
+            _command_id: c_int,
+        ) -> c_int {
+            1
+        }
+
+        fn is_chrome_app_menu_item_enabled(
+            &self,
+            _browser: Option<&mut Browser>,
+            _command_id: c_int,
+        ) -> c_int {
+            1
+        }
+
+        fn is_chrome_page_action_icon_visible(
+            &self,
+            _icon_type: ChromePageActionIconType,
+        ) -> c_int {
+            1
+        }
+
         fn is_chrome_toolbar_button_visible(
             &self,
-            button_type: ChromeToolbarButtonType,
+            _button_type: ChromeToolbarButtonType,
         ) -> c_int {
-            let raw = *button_type.as_ref();
-            if raw == sys::cef_chrome_toolbar_button_type_t::CEF_CTBT_AVATAR
-                || raw == sys::cef_chrome_toolbar_button_type_t::CEF_CTBT_CAST_DEPRECATED
-            {
-                0
-            } else {
-                1
-            }
+            1
         }
 
         fn on_chrome_command(
@@ -314,7 +319,7 @@ wrap_request_handler! {
                     1
                 }
                 BrowseInterceptDecision::LaunchApprovedExternalProtocol { uri, .. } => {
-                    let _ = Command::new("xdg-open").arg(&uri).spawn();
+                    let _ = Command::new("xdg-open").arg("--").arg(&uri).spawn();
                     1
                 }
                 BrowseInterceptDecision::RequireExternalProtocolConfirmation {
@@ -983,9 +988,4 @@ wrap_client! {
             ))
         }
     }
-}
-
-#[allow(dead_code)]
-fn _keep_xdg_helper_linked() {
-    let _ = spawn_xdg_open_safe;
 }

@@ -677,7 +677,7 @@ Public License instead of this License.  But first, please read
 PROGRAM COPYRIGHT AND LICENSE NOTICE
 ------------------------------------------------------------------------------
 
-BANYUX Control Center — Native GTK4 system management utility for BANYUX OS
+BANYUX Browser - Rust-first Chromium desktop web browser for BANYUX OS
 Copyright (C) 2026 Mukutist
 
 This program is free software: you can redistribute it and/or modify

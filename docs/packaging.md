@@ -1,4 +1,4 @@
-# BANYUX Browser — Linux Packaging, AppArmor & Measured Footprint Guide
+# BANYUX Browser - Linux Packaging, AppArmor & Measured Footprint Guide
 
 ## 1. Self-Contained `/usr/lib/banyux-browser` Installation Layout
 
@@ -30,7 +30,7 @@ Per Blueprint §18, BANYUX Browser reports exact measured sizes including the fu
 
 | Component | Unstripped Dev Cache | Stripped Installed Package (`--strip-cef`) |
 |---|---:|---:|
-| Upstream CEF Minimal `.tar.bz2` Download | `339,832,832 B` (`324.1 MiB`) | — |
+| Upstream CEF Minimal `.tar.bz2` Download | `339,832,832 B` (`324.1 MiB`) | - |
 | `libcef.so` | `1,493,488,856 B` (`1.39 GiB`, DWARF debug info) | `284,826,784 B` (`271.6 MiB`) |
 | `resources.pak` + `chrome_{100,200}_percent.pak` | `27,834,539 B` (`26.5 MiB`) | `27,834,539 B` (`26.5 MiB`) |
 | `icudtl.dat` + `v8_context_snapshot.bin` | `11,534,136 B` (`11.0 MiB`) | `11,534,136 B` (`11.0 MiB`) |

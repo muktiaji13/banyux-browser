@@ -1,4 +1,4 @@
-# BANYUX Browser — Isolated Profiles & Private Browsing Architecture
+# BANYUX Browser - Isolated Profiles & Private Browsing Architecture
 
 ## 1. True Multi-Profile Isolation
 

@@ -1,4 +1,4 @@
-# Security Policy — BANYUX Browser (`org.banyux.Browser`)
+# Security Policy - BANYUX Browser (`org.banyux.Browser`)
 
 ## Non-Negotiable Security Invariants
 

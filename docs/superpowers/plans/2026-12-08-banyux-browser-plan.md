@@ -67,7 +67,7 @@
 
 ---
 
-### Task 2: `browser-common` — Security Preflight, XDG Paths, `O_NOFOLLOW` Config, Omnibox, Safe Filenames, Protocol Gate & Redacting Logger (Stage 1)
+### Task 2: `browser-common` - Security Preflight, XDG Paths, `O_NOFOLLOW` Config, Omnibox, Safe Filenames, Protocol Gate & Redacting Logger (Stage 1)
 
 **Files:**
 - Create: `resources/default-config/config.toml`
@@ -99,7 +99,7 @@
 
 ---
 
-### Task 3: `browser-storage` & Core Domain Services — WAL SQLite Migrations, Profiles, Per-Profile Private Sessions, Tabs, Bookmarks & History (Stages 2 & 3)
+### Task 3: `browser-storage` & Core Domain Services - WAL SQLite Migrations, Profiles, Per-Profile Private Sessions, Tabs, Bookmarks & History (Stages 2 & 3)
 
 **Files:**
 - Create: `migrations/0001_initial_schema.sql`
@@ -119,7 +119,7 @@
   - `history::{HistoryEntry, HistoryDateRange, HistoryService}` (deduplicated `visit_count` upsert, search, date-range & single/all delete, strict no-op when `is_private == true`).
 
 - [ ] **Step 1: Write failing tests in `crates/browser-core/tests/stage3_storage_profiles_bookmarks_history_tests.rs`**
-  - Verifies WAL schema migration idempotence, strict cross-profile isolation (`default` vs `work` bookmarks/history/closed_tabs), nested bookmark folder cycle detection & Netscape HTML round-trip, external `.desktop` URL routing skipping private windows, and multi-window per-profile private session refcounting (`2 -> 1` preserves ephemeral state, `1 -> 0` purges it, `0` rows written to `browser.db` — **Review Focus #3**).
+  - Verifies WAL schema migration idempotence, strict cross-profile isolation (`default` vs `work` bookmarks/history/closed_tabs), nested bookmark folder cycle detection & Netscape HTML round-trip, external `.desktop` URL routing skipping private windows, and multi-window per-profile private session refcounting (`2 -> 1` preserves ephemeral state, `1 -> 0` purges it, `0` rows written to `browser.db` - **Review Focus #3**).
 
 - [ ] **Step 2: Run `CARGO_BUILD_JOBS=1 cargo test -p browser-core` to verify RED failure**
 
@@ -131,7 +131,7 @@
 
 ---
 
-### Task 4: `browser-ui` — Origin-Isolated `banyux://` Internal Pages & CSRF-Authenticated API Router (Stages 1, 2, 3 & 6 UI)
+### Task 4: `browser-ui` - Origin-Isolated `banyux://` Internal Pages & CSRF-Authenticated API Router (Stages 1, 2, 3 & 6 UI)
 
 **Files:**
 - Create: `crates/browser-ui/{Cargo.toml, src/lib.rs, src/csrf.rs, src/theme.rs, src/pages.rs, src/router.rs}`
@@ -170,7 +170,7 @@
 - Produces:
   - `downloads::{DownloadState, DownloadRecord, OpenDownloadResult, DownloadService}`:
     - Normal profile: persists `InProgress` / `Paused` / `Completed` / `Cancelled` / `Failed` rows to SQLite `downloads`.
-    - Private window (`is_private == true`): stores progress & records **exclusively** in `PrivateSessionManager::ephemeral_downloads` (`0` SQLite writes — **Review Focus #3**).
+    - Private window (`is_private == true`): stores progress & records **exclusively** in `PrivateSessionManager::ephemeral_downloads` (`0` SQLite writes - **Review Focus #3**).
     - `compute_sha256_on_demand(download_id, ...)` calculates real SHA-256 from disk (`None` until requested).
     - `prepare_open_downloaded_file(download_id, confirm_executable: bool) -> Result<OpenDownloadResult, BrowserError>` returning `OpenDownloadResult::RequiresExecutableConfirmation { risk }` for `.sh`/`.AppImage`/`.deb`/`.desktop`/ELF when `!confirm_executable` (**Review Focus #2**).
   - `banyux://downloads` page & `banyux://api/downloads` endpoints (list, pause/resume/cancel callback dispatch, compute-sha256, open-file with confirmation modal, open-folder).

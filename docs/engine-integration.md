@@ -1,4 +1,4 @@
-# BANYUX Browser — Stage 0 Engine Integration & Architecture Decision Record
+# BANYUX Browser - Stage 0 Engine Integration & Architecture Decision Record
 
 **Status:** Verified & Approved (Stage 0 Gate Passed)  
 **Application ID:** `org.banyux.Browser` (`banyux-browser` + `banyux-browser-helper`)  

@@ -1,4 +1,4 @@
-# BANYUX Browser — Multi-Process Model & Linux Subprocess Lifecycle
+# BANYUX Browser - Multi-Process Model & Linux Subprocess Lifecycle
 
 ## 1. Preserving Chromium's Multi-Process Isolation
 

@@ -1,4 +1,4 @@
-# BANYUX Browser — System Architecture
+# BANYUX Browser - System Architecture
 
 ## 1. Architectural Overview
 

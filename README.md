@@ -30,7 +30,7 @@
 
 # 📦 TUTORIAL PASANG (INSTALLATION GUIDE)
 
-## Metode 1 — Pasang Paket `.deb` di BANYUX OS / Ubuntu 24.04 LTS (Paling Direkomendasikan)
+## Metode 1 - Pasang Paket `.deb` di BANYUX OS / Ubuntu 24.04 LTS (Paling Direkomendasikan)
 
 Unduh `banyux-browser_0.1.0_amd64.deb` dan `SHA256SUMS` dari halaman **GitHub Releases**, lalu jalankan:
 
@@ -43,7 +43,7 @@ sudo apt-get install -y ./banyux-browser_0.1.0_amd64.deb
 banyux-browser --doctor
 ```
 
-## Metode 2 — Pasang Paket Portabel `.tar.gz` (Distro Linux `x86_64` Umum)
+## Metode 2 - Pasang Paket Portabel `.tar.gz` (Distro Linux `x86_64` Umum)
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
@@ -58,7 +58,7 @@ sudo apparmor_parser -r /etc/apparmor.d/banyux-browser || true
 banyux-browser --doctor
 ```
 
-## Metode 3 — Arch Linux (`PKGBUILD` atau Build dari Source)
+## Metode 3 - Arch Linux (`PKGBUILD` atau Build dari Source)
 
 Pastikan paket dependensi runtime dan build terpasang:
 
@@ -110,17 +110,17 @@ banyux-browser --doctor
 
 ## Dokumentasi Arsitektur & Teknis Lengkap (`docs/`)
 
-1. [`docs/architecture.md`](docs/architecture.md) — Arsitektur workspace Rust 5-crate + 3-binary dan batas modul
-2. [`docs/engine-integration.md`](docs/engine-integration.md) — ADR CEF 158.0.7 Chrome Runtime & laporan bukti Stage 0
-3. [`docs/process-model.md`](docs/process-model.md) — Model multiproses Chromium, Zygote Linux, dan helper subprocess
-4. [`docs/security-model.md`](docs/security-model.md) — Sandbox `Seccomp: 2`, Site Isolation, isolasi skema `banyux://`, dan CSRF
-5. [`docs/extension-support.md`](docs/extension-support.md) — Matriks API Manifest V3 yang diuji empiris & batas kompatibilitas
-6. [`docs/permissions.md`](docs/permissions.md) — Kebijakan izin situs per-profil/per-origin dan protokol eksternal
-7. [`docs/profiles.md`](docs/profiles.md) — Isolasi profil persisten dan sesi Private Browsing multi-window
-8. [`docs/storage.md`](docs/storage.md) — Skema WAL SQLite 7 tabel, single-writer worker, dan tata letak XDG
-9. [`docs/performance.md`](docs/performance.md) — Hasil benchmark PSS/RSS terukur di hardware Intel Celeron N4020
-10. [`docs/chromium-update-policy.md`](docs/chromium-update-policy.md) — Kebijakan pembaruan keamanan CEF/Chromium (SLA 7/14 hari)
-11. [`docs/packaging.md`](docs/packaging.md) — Pemaketan `.deb`, `.tar.gz`, `PKGBUILD`, AppArmor Ubuntu 24.04, dan ukuran artefak
+1. [`docs/architecture.md`](docs/architecture.md) - Arsitektur workspace Rust 5-crate + 3-binary dan batas modul
+2. [`docs/engine-integration.md`](docs/engine-integration.md) - ADR CEF 158.0.7 Chrome Runtime & laporan bukti Stage 0
+3. [`docs/process-model.md`](docs/process-model.md) - Model multiproses Chromium, Zygote Linux, dan helper subprocess
+4. [`docs/security-model.md`](docs/security-model.md) - Sandbox `Seccomp: 2`, Site Isolation, isolasi skema `banyux://`, dan CSRF
+5. [`docs/extension-support.md`](docs/extension-support.md) - Matriks API Manifest V3 yang diuji empiris & batas kompatibilitas
+6. [`docs/permissions.md`](docs/permissions.md) - Kebijakan izin situs per-profil/per-origin dan protokol eksternal
+7. [`docs/profiles.md`](docs/profiles.md) - Isolasi profil persisten dan sesi Private Browsing multi-window
+8. [`docs/storage.md`](docs/storage.md) - Skema WAL SQLite 7 tabel, single-writer worker, dan tata letak XDG
+9. [`docs/performance.md`](docs/performance.md) - Hasil benchmark PSS/RSS terukur di hardware Intel Celeron N4020
+10. [`docs/chromium-update-policy.md`](docs/chromium-update-policy.md) - Kebijakan pembaruan keamanan CEF/Chromium (SLA 7/14 hari)
+11. [`docs/packaging.md`](docs/packaging.md) - Pemaketan `.deb`, `.tar.gz`, `PKGBUILD`, AppArmor Ubuntu 24.04, dan ukuran artefak
 
 ---
 

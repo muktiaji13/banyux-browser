@@ -1,4 +1,4 @@
-# Custom BANYUX Browser Shell, 3-Dot Menu, Window Icon & Memory Tuning — Design Spec
+# Custom BANYUX Browser Shell, 3-Dot Menu, Window Icon & Memory Tuning - Design Spec
 
 **Date:** 2026-12-09  
 **Application ID:** `org.banyux.Browser`  
@@ -14,7 +14,7 @@ Live desktop testing of `a3a5476` surfaced three UX and resource issues with sto
 
 ## 2. Approaches Considered
 
-- **Approach A (Selected — Custom BANYUX CEF Views Shell + `CefMenuButton` + `LinuxWindowProperties` + Safe Memory Flags):** Host `CefBrowserView` (`RuntimeStyle::CHROME`, `ChromeToolbarType::NONE`) inside a custom Rust-managed `CefWindow` with a signature two-deck BANYUX layout (**Command & Omnibox Deck on top**, **Pill Tab Rail below**), a custom `CefMenuButton` (`⋮`) backed by `CefMenuModel`, embedded `32x32` + `128x128` PNG window/app icons, `LinuxWindowProperties` (`org.banyux.Browser`), clean navbar-free `banyux://newtab`, and safe Chromium feature flags that trim idle processes while keeping Seccomp-BPF sandbox (`no_sandbox = 0`) and Site Isolation 100% active.
+- **Approach A (Selected - Custom BANYUX CEF Views Shell + `CefMenuButton` + `LinuxWindowProperties` + Safe Memory Flags):** Host `CefBrowserView` (`RuntimeStyle::CHROME`, `ChromeToolbarType::NONE`) inside a custom Rust-managed `CefWindow` with a signature two-deck BANYUX layout (**Command & Omnibox Deck on top**, **Pill Tab Rail below**), a custom `CefMenuButton` (`⋮`) backed by `CefMenuModel`, embedded `32x32` + `128x128` PNG window/app icons, `LinuxWindowProperties` (`org.banyux.Browser`), clean navbar-free `banyux://newtab`, and safe Chromium feature flags that trim idle processes while keeping Seccomp-BPF sandbox (`no_sandbox = 0`) and Site Isolation 100% active.
 - **Approach B (Keep `TYPE_NORMAL` Chrome Window):** Rejected because binary CEF distributions cannot add custom items to Chrome's internal C++ app menu, cannot change the look away from stock Chrome, and do not expose `CefWindowDelegate::GetLinuxWindowProperties`.
 - **Approach C (External GTK4 Wrapper Window Hosting X11 Child XID):** Rejected by Product Spec Section 2.2 (mixing two UI toolkits breaks Wayland/X11 focus, IME, and CEF Chrome Runtime lifecycle).
 

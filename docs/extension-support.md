@@ -1,4 +1,4 @@
-# BANYUX Browser — Chrome Extension Compatibility & Empirical Manifest V3 Report
+# BANYUX Browser - Chrome Extension Compatibility & Empirical Manifest V3 Report
 
 **Engine:** Chromium `158.0.8127.108` via CEF `158.0.7` (`CEF_RUNTIME_STYLE_CHROME`)  
 **Verification Fixture:** `resources/extensions/banyux-mv3-test` (`stage0_cef_poc_gate` & `stage6_full_browser_and_mv3_extensions_tests`)

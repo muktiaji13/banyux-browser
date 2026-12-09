@@ -224,16 +224,6 @@ impl EngineContext {
         req_ctx.set_chrome_color_scheme(variant, 0);
         req_ctx.set_chrome_color_scheme(ColorVariant::TONAL_SPOT, BANYUX_CHROME_ACCENT_ARGB);
 
-        if let Some(mut val_home) = value_create() {
-            let _ = val_home.set_bool(1);
-            let mut err = CefString::default();
-            let _ = req_ctx.set_preference(
-                Some(&CefString::from("browser.show_home_button")),
-                Some(&mut val_home),
-                Some(&mut err),
-            );
-        }
-
         if let Some(mut val_false) = value_create() {
             let _ = val_false.set_bool(0);
             let mut err = CefString::default();

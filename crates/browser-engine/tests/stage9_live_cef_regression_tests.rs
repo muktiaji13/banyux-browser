@@ -474,9 +474,31 @@ wrap_task! {
                 6 => {
                     let dl_handled = events.iter().any(|e| e == "DOWNLOAD_BLOCKED_SAFE");
                     if dl_handled {
+                        let init_win_id = s.initial_default_window_id;
+                        // Open `banyux://diagnostics` (command 27027 = CMD_OPEN_DIAGNOSTICS) and click Tab 1 pill via real mouse event!
+                        if let Some(shell) = self.engine.lookup_shell(init_win_id) {
+                            shell.execute_shell_command(27027);
+                        }
                         s.phase = 7;
+                    }
+                }
+                7 => {
+                    let diag_loaded = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:status=200:banyux://diagnostics")
+                    });
+                    if diag_loaded {
+                        let init_win_id = s.initial_default_window_id;
+                        if let Some(shell) = self.engine.lookup_shell(init_win_id) {
+                            // Real X11/Views mouse click on first tab pill button (`child_idx = 0`),
+                            // reproducing the exact user coredump at `CefButtonView::ButtonPressed` (`button_view.h:79`)!
+                            let _ = shell.simulate_tab_strip_child_click(0);
+                            // Also trigger fullscreen toggle (`CMD_TOGGLE_FULLSCREEN = 27045`) on and off!
+                            shell.execute_shell_command(27045);
+                            shell.execute_shell_command(27045);
+                        }
+                        s.phase = 8;
                         let mut close_all = S9CloseAllTask::new(self.engine.clone());
-                        let _ = post_delayed_task(ThreadId::UI, Some(&mut close_all), 50);
+                        let _ = post_delayed_task(ThreadId::UI, Some(&mut close_all), 120);
                         return;
                     }
                 }
@@ -880,6 +902,26 @@ fn main() {
             e.starts_with("CUSTOM_SHELL_READY:wm_class=org.banyux.Browser:icon=true:menu_items=")
         }),
         "Live UX Fix #4 failed: window did not initialize Custom BANYUX Shell with org.banyux.Browser WM_CLASS, BANYUX PNG icons, and custom 3-dot menu! Events: {events:?}"
+    );
+
+    // Live UX Fix #5: Opening Diagnostics tab and clicking live tab strip buttons with real Views mouse events never crashes,
+    // and CefWindow explicitly enables resize, maximize, minimize, and F11 fullscreen transitions.
+    assert!(
+        events
+            .iter()
+            .any(|e| e.starts_with("LOAD_END:priv=false:status=200:banyux://diagnostics")),
+        "Live UX Fix #5a failed: banyux://diagnostics tab did not load cleanly! Events: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e == "CUSTOM_SHELL_WINDOW_CAPS:resize=1:maximize=1:minimize=1"),
+        "Live UX Fix #5b failed: CefWindowDelegate did not enable resize=1, maximize=1, minimize=1! Events: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e == "FULLSCREEN_TRANSITION:fullscreen=1")
+            && events.iter().any(|e| e == "FULLSCREEN_TRANSITION:fullscreen=0"),
+        "Live UX Fix #5c failed: F11 fullscreen toggle did not enter and exit fullscreen cleanly! Events: {events:?}"
     );
 
     core.shutdown();

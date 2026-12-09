@@ -1,0 +1,42 @@
+! Title: BANYUX Browser Default Privacy & Tracker Blocklist
+! License: GPL-3.0-or-later
+! Policy: Conservative subresource ad & analytics tracker filter preserving first-party site functionality.
+
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||google-analytics.com^
+||googletagmanager.com^
+||googletagservices.com^
+||adservice.google.com^
+||adnxs.com^
+||adsrvr.org^
+||criteo.com^
+||criteo.net^
+||taboola.com^
+||outbrain.com^
+||scorecardresearch.com^
+||quantserve.com^
+||rubiconproject.com^
+||pubmatic.com^
+||openx.net^
+||moatads.com^
+||casalemedia.com^
+||advertising.com^
+||adform.net^
+||smartadserver.com^
+||teads.tv^
+||sharethrough.com^
+||hotjar.com^
+||mixpanel.com^
+||segment.io^
+||amplitude.com^
+||fullstory.com^
+||mouseflow.com^
+||clarity.ms^
+||bat.bing.com^
+||connect.facebook.net^
+||analytics.tiktok.com^
+||ads-twitter.com^
+/pagead/js/adsbygoogle.js
+/ads/banner/

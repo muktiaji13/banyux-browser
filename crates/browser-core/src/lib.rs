@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
+pub mod adblock;
 pub mod bookmarks;
 pub mod downloads;
 pub mod history;
+pub mod navigation_policy;
+pub mod permissions;
 pub mod private_session;
 pub mod profiles;
 pub mod tabs;
 
+use crate::adblock::PrivacyAdblockService;
 use crate::bookmarks::BookmarkService;
 use crate::downloads::DownloadService;
 use crate::history::HistoryService;
+use crate::permissions::PermissionService;
 use crate::private_session::PrivateSessionManager;
 use crate::profiles::{ProfileRecord, ProfileService};
 use crate::tabs::TabSessionService;
@@ -32,6 +37,8 @@ pub struct BrowserCore {
     pub bookmarks: BookmarkService,
     pub history: HistoryService,
     pub downloads: DownloadService,
+    pub permissions: PermissionService,
+    pub adblock: PrivacyAdblockService,
 }
 
 impl BrowserCore {
@@ -51,6 +58,8 @@ impl BrowserCore {
         let bookmarks = BookmarkService::new(storage.clone());
         let history = HistoryService::new(storage.clone());
         let downloads = DownloadService::new(storage.clone(), private_sessions.clone());
+        let permissions = PermissionService::new(storage.clone(), private_sessions.clone());
+        let adblock = PrivacyAdblockService::new(storage.clone())?;
 
         let core = Self {
             paths,
@@ -63,6 +72,8 @@ impl BrowserCore {
             bookmarks,
             history,
             downloads,
+            permissions,
+            adblock,
         };
         Ok((core, active_profile))
     }

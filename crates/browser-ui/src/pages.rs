@@ -7,6 +7,7 @@ use browser_common::config::AppConfig;
 use browser_core::bookmarks::BookmarkNode;
 use browser_core::downloads::{DownloadRecord, DownloadState};
 use browser_core::history::HistoryEntry;
+use browser_core::permissions::SitePermissionRecord;
 use browser_core::profiles::ProfileRecord;
 
 pub fn html_escape(raw: &str) -> String {
@@ -734,6 +735,117 @@ pub fn render_downloads_page(
     render_shell_document(
         "downloads",
         "Downloads",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        script,
+    )
+}
+
+pub fn render_privacy_page(
+    cfg: &AppConfig,
+    domain_rules_count: usize,
+    blocked_requests_count: u64,
+    allowlisted_hosts: &[String],
+    permissions: &[SitePermissionRecord],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let mut allow_rows = String::new();
+    for host in allowlisted_hosts {
+        allow_rows.push_str(&format!(
+            "<tr>\
+               <td><code>{}</code></td>\
+               <td><button class=\"danger adb-rm\" data-host=\"{}\">Remove</button></td>\
+             </tr>",
+            html_escape(host),
+            html_escape(host)
+        ));
+    }
+    if allow_rows.is_empty() {
+        allow_rows.push_str(
+            "<tr><td colspan=\"2\" class=\"muted\">No sites allowlisted (protection active everywhere).</td></tr>",
+        );
+    }
+
+    let mut perm_rows = String::new();
+    for rec in permissions {
+        perm_rows.push_str(&format!(
+            "<tr>\
+               <td><code>{}</code></td>\
+               <td>{}</td>\
+               <td><strong>{}</strong></td>\
+               <td><button class=\"danger perm-rev\" data-origin=\"{}\" data-kind=\"{}\">Revoke</button></td>\
+             </tr>",
+            html_escape(&rec.origin),
+            html_escape(&rec.permission_type),
+            html_escape(rec.decision.as_str()),
+            html_escape(&rec.origin),
+            html_escape(&rec.permission_type),
+        ));
+    }
+    if perm_rows.is_empty() {
+        perm_rows.push_str(
+            "<tr><td colspan=\"4\" class=\"muted\">No stored site permission overrides in this profile (default policy: Ask on user gesture, Deny unexpected background access).</td></tr>",
+        );
+    }
+
+    let body = format!(
+        "<section class=\"card\">\
+           <h1>Privacy, Ad/Tracker Protection &amp; Site Permissions</h1>\
+           <p>Built-in Ad &amp; Tracker Blocking: <strong>{adb_state}</strong> \
+              ({domain_rules_count} domain filters active, <strong>{blocked_requests_count}</strong> tracker requests blocked this session).</p>\
+           <form id=\"adb-allow-form\" class=\"row\">\
+             <input id=\"adb-host\" type=\"text\" placeholder=\"example.org (disable blocker on site)\" required aria-label=\"Allowlist hostname\">\
+             <button type=\"submit\">Add to Allowlist</button>\
+           </form>\
+           <table class=\"list\">\
+             <thead><tr><th>Allowlisted Site</th><th>Action</th></tr></thead>\
+             <tbody>{allow_rows}</tbody>\
+           </table>\
+         </section>\
+         <section class=\"card\">\
+           <h2>Per-Profile Site Permissions</h2>\
+           <table class=\"list\">\
+             <thead><tr><th>Origin</th><th>Permission</th><th>Decision</th><th>Action</th></tr></thead>\
+             <tbody>{perm_rows}</tbody>\
+           </table>\
+         </section>",
+        adb_state = if cfg.adblock_enabled { "Enabled" } else { "Disabled" },
+    );
+
+    let script = r#"
+      const allowForm = document.getElementById("adb-allow-form");
+      if (allowForm) {
+        allowForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          await window.__banyuxPost("privacy/allowlist-add", {
+            host: document.getElementById("adb-host").value
+          });
+          window.location.reload();
+        });
+      }
+      document.querySelectorAll(".adb-rm").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("privacy/allowlist-remove", { host: btn.dataset.host });
+          window.location.reload();
+        });
+      });
+      document.querySelectorAll(".perm-rev").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("privacy/permission-revoke", {
+            origin: btn.dataset.origin,
+            permission_type: btn.dataset.kind
+          });
+          window.location.reload();
+        });
+      });
+    "#;
+
+    render_shell_document(
+        "privacy",
+        "Privacy & Permissions",
         cfg,
         nonce,
         token_opt,

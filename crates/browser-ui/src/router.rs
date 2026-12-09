@@ -9,6 +9,7 @@ use browser_common::config::{AppConfig, CustomSearchEngine, SearchEnginePreset, 
 use browser_common::error::BrowserError;
 use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
 use browser_core::downloads::{spawn_xdg_open_safe, DownloadControlAction, OpenDownloadResult};
+use browser_core::permissions::{PermissionDecision, PermissionKind};
 use browser_core::BrowserCore;
 use serde::Deserialize;
 
@@ -127,6 +128,24 @@ struct DownloadOpenPayload {
     confirm_executable: bool,
     #[serde(default)]
     dry_run: bool,
+}
+
+#[derive(Deserialize)]
+struct HostPayload {
+    host: String,
+}
+
+#[derive(Deserialize)]
+struct PermissionRevokePayload {
+    origin: String,
+    permission_type: String,
+}
+
+#[derive(Deserialize)]
+struct PermissionSetPayload {
+    origin: String,
+    permission_type: String,
+    decision: PermissionDecision,
 }
 
 #[derive(Deserialize)]
@@ -317,7 +336,32 @@ impl WebUiRouter {
                     pages::render_downloads_page(&cfg, req.is_private, &list, &nonce, tok_opt),
                 )
             }
-            "privacy" | "extensions" | "diagnostics" => UiResponse::html_ok(
+            "privacy" => {
+                let (domain_rules, _) = self.core.adblock.rule_counts();
+                let blocked_cnt = self.core.adblock.blocked_requests_count();
+                let allowlist = self.core.adblock.list_allowlisted_hosts();
+                let perms = if req.is_private {
+                    Vec::new()
+                } else {
+                    self.core
+                        .permissions
+                        .list_permissions(req.profile_id)
+                        .unwrap_or_default()
+                };
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_privacy_page(
+                        &cfg,
+                        domain_rules,
+                        blocked_cnt,
+                        &allowlist,
+                        &perms,
+                        &nonce,
+                        tok_opt,
+                    ),
+                )
+            }
+            "extensions" | "diagnostics" => UiResponse::html_ok(
                 &nonce,
                 pages::render_placeholder_stage_page(
                     &host,
@@ -578,6 +622,51 @@ impl WebUiRouter {
                     "ok": true,
                     "opened_folder": true
                 })))
+            }
+            "privacy/permissions-list" => {
+                let items = self.core.permissions.list_permissions(req.profile_id)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "items": items }),
+                ))
+            }
+            "privacy/permission-set" => {
+                let payload: PermissionSetPayload = parse_json(&req.body)?;
+                let kind =
+                    PermissionKind::parse_db_key(&payload.permission_type).ok_or_else(|| {
+                        BrowserError::Storage(format!(
+                            "Unknown permission_type '{}'",
+                            payload.permission_type
+                        ))
+                    })?;
+                self.core.permissions.set_decision(
+                    req.profile_id,
+                    req.is_private,
+                    &payload.origin,
+                    &kind,
+                    payload.decision,
+                )?;
+                Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
+            }
+            "privacy/permission-revoke" => {
+                let payload: PermissionRevokePayload = parse_json(&req.body)?;
+                let revoked = self.core.permissions.revoke_permission(
+                    req.profile_id,
+                    &payload.origin,
+                    &payload.permission_type,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "revoked": revoked }),
+                ))
+            }
+            "privacy/allowlist-add" => {
+                let payload: HostPayload = parse_json(&req.body)?;
+                self.core.adblock.add_allowlisted_host(&payload.host)?;
+                Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
+            }
+            "privacy/allowlist-remove" => {
+                let payload: HostPayload = parse_json(&req.body)?;
+                self.core.adblock.remove_allowlisted_host(&payload.host)?;
+                Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
             }
             _ => Ok(UiResponse::json_error(
                 404,

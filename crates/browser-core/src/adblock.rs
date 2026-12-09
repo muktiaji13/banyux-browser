@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mukutist
+
+use browser_common::error::BrowserError;
+use browser_common::fs_safe::write_atomic_no_follow;
+use browser_storage::db::unix_timestamp_secs;
+use browser_storage::StorageWorker;
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+const DEFAULT_BLOCKLIST_TXT: &str =
+    include_str!("../../../resources/filters/default-blocklist.txt");
+const ALLOWLIST_SETTINGS_KEY: &str = "adblock_allowlisted_hosts";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceContext<'a> {
+    pub request_url: &'a str,
+    pub top_level_url: Option<&'a str>,
+    pub is_main_frame: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockDecision {
+    Allow,
+    Block { matched_rule: String },
+}
+
+#[derive(Default)]
+struct FilterRuleset {
+    blocked_domains: HashSet<String>,
+    url_tokens: Vec<String>,
+    allowlisted_hosts: HashSet<String>,
+}
+
+#[derive(Clone)]
+pub struct PrivacyAdblockService {
+    storage: StorageWorker,
+    rules: Arc<RwLock<FilterRuleset>>,
+    blocked_count: Arc<AtomicU64>,
+}
+
+fn parse_filter_lines(raw: &str, domains: &mut HashSet<String>, tokens: &mut Vec<String>) {
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty()
+            || line.starts_with('!')
+            || line.starts_with('#')
+            || line.starts_with("@@")
+        {
+            continue;
+        }
+        if let Some(after_pipes) = line.strip_prefix("||") {
+            let domain = after_pipes
+                .split(['^', '/', '$', '*'])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('.')
+                .to_ascii_lowercase();
+            if !domain.is_empty() && domain.contains('.') {
+                domains.insert(domain);
+            }
+        } else if line.len() >= 4 {
+            tokens.push(line.to_ascii_lowercase());
+        }
+    }
+}
+
+fn extract_lower_host(url: &str) -> Option<String> {
+    let (_, after) = url.split_once("://")?;
+    let auth_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let authority = &after[..auth_end];
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority);
+    if let Some(stripped) = host_port.strip_prefix('[') {
+        let (v6, _) = stripped.split_once(']')?;
+        return Some(format!("[{}]", v6.to_ascii_lowercase()));
+    }
+    let host = host_port
+        .split_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(host_port)
+        .trim_matches('.')
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+fn registrable_base_approx(host: &str) -> &str {
+    let mut dots = 0usize;
+    for (idx, b) in host.bytes().enumerate().rev() {
+        if b == b'.' {
+            dots += 1;
+            if dots == 2 {
+                return &host[idx + 1..];
+            }
+        }
+    }
+    host
+}
+
+fn is_same_party(req_host: &str, top_host: &str) -> bool {
+    if req_host == top_host
+        || req_host.ends_with(&format!(".{top_host}"))
+        || top_host.ends_with(&format!(".{req_host}"))
+    {
+        return true;
+    }
+    registrable_base_approx(req_host) == registrable_base_approx(top_host)
+}
+
+impl PrivacyAdblockService {
+    pub fn new(storage: StorageWorker) -> Result<Self, BrowserError> {
+        let mut domains = HashSet::new();
+        let mut tokens = Vec::new();
+        parse_filter_lines(DEFAULT_BLOCKLIST_TXT, &mut domains, &mut tokens);
+
+        let allowlisted_hosts: HashSet<String> = storage
+            .call(|db| {
+                let raw_opt: Option<String> = db
+                    .conn()
+                    .query_row(
+                        "SELECT value FROM settings WHERE key = ?1",
+                        params![ALLOWLIST_SETTINGS_KEY],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| {
+                        BrowserError::Storage(format!("Failed loading adblock allowlist: {e}"))
+                    })?;
+                if let Some(raw) = raw_opt {
+                    let list: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+                    Ok(list.into_iter().collect())
+                } else {
+                    Ok(HashSet::new())
+                }
+            })
+            .unwrap_or_default();
+
+        Ok(Self {
+            storage,
+            rules: Arc::new(RwLock::new(FilterRuleset {
+                blocked_domains: domains,
+                url_tokens: tokens,
+                allowlisted_hosts,
+            })),
+            blocked_count: Arc::new(AtomicU64::new(0)),
+        })
+    }
+
+    pub fn should_block(&self, adblock_enabled: bool, ctx: ResourceContext<'_>) -> BlockDecision {
+        if !adblock_enabled || ctx.is_main_frame {
+            return BlockDecision::Allow;
+        }
+
+        let lower_url = ctx.request_url.to_ascii_lowercase();
+        if !(lower_url.starts_with("https://") || lower_url.starts_with("http://")) {
+            return BlockDecision::Allow;
+        }
+
+        let Some(req_host) = extract_lower_host(&lower_url) else {
+            return BlockDecision::Allow;
+        };
+        let top_host_opt = ctx.top_level_url.and_then(extract_lower_host);
+
+        let guard = self.rules.read().unwrap_or_else(|e| e.into_inner());
+
+        if let Some(top_host) = &top_host_opt {
+            // Check per-site allowlist on top-level host and its parent suffixes
+            let mut cursor = top_host.as_str();
+            loop {
+                if guard.allowlisted_hosts.contains(cursor) {
+                    return BlockDecision::Allow;
+                }
+                match cursor.split_once('.') {
+                    Some((_, parent)) if parent.contains('.') => cursor = parent,
+                    _ => break,
+                }
+            }
+
+            // Never break first-party scripts/styles/APIs on the user's current website
+            if is_same_party(&req_host, top_host) {
+                return BlockDecision::Allow;
+            }
+        }
+
+        // O(1) domain-suffix HashSet walk (`a.b.doubleclick.net` -> `b.doubleclick.net` -> `doubleclick.net`)
+        let mut domain_cursor = req_host.as_str();
+        loop {
+            if guard.blocked_domains.contains(domain_cursor) {
+                self.blocked_count.fetch_add(1, Ordering::Relaxed);
+                return BlockDecision::Block {
+                    matched_rule: format!("||{domain_cursor}^"),
+                };
+            }
+            match domain_cursor.split_once('.') {
+                Some((_, parent)) if parent.contains('.') => domain_cursor = parent,
+                _ => break,
+            }
+        }
+
+        for tok in &guard.url_tokens {
+            if lower_url.contains(tok) {
+                self.blocked_count.fetch_add(1, Ordering::Relaxed);
+                return BlockDecision::Block {
+                    matched_rule: tok.clone(),
+                };
+            }
+        }
+
+        BlockDecision::Allow
+    }
+
+    pub fn blocked_requests_count(&self) -> u64 {
+        self.blocked_count.load(Ordering::Relaxed)
+    }
+
+    pub fn rule_counts(&self) -> (usize, usize) {
+        let guard = self.rules.read().unwrap_or_else(|e| e.into_inner());
+        (guard.blocked_domains.len(), guard.url_tokens.len())
+    }
+
+    pub fn list_allowlisted_hosts(&self) -> Vec<String> {
+        let guard = self.rules.read().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<String> = guard.allowlisted_hosts.iter().cloned().collect();
+        out.sort();
+        out
+    }
+
+    pub fn add_allowlisted_host(&self, raw_host: &str) -> Result<(), BrowserError> {
+        let clean = normalize_host_input(raw_host)?;
+        let snapshot = {
+            let mut guard = self.rules.write().unwrap_or_else(|e| e.into_inner());
+            guard.allowlisted_hosts.insert(clean);
+            let mut vec: Vec<String> = guard.allowlisted_hosts.iter().cloned().collect();
+            vec.sort();
+            vec
+        };
+        self.persist_allowlist(&snapshot)
+    }
+
+    pub fn remove_allowlisted_host(&self, raw_host: &str) -> Result<(), BrowserError> {
+        let clean = normalize_host_input(raw_host)?;
+        let snapshot = {
+            let mut guard = self.rules.write().unwrap_or_else(|e| e.into_inner());
+            guard.allowlisted_hosts.remove(&clean);
+            let mut vec: Vec<String> = guard.allowlisted_hosts.iter().cloned().collect();
+            vec.sort();
+            vec
+        };
+        self.persist_allowlist(&snapshot)
+    }
+
+    fn persist_allowlist(&self, sorted_hosts: &[String]) -> Result<(), BrowserError> {
+        let json_str = serde_json::to_string(sorted_hosts)
+            .map_err(|e| BrowserError::Storage(format!("Failed encoding allowlist: {e}")))?;
+        self.storage.call(move |db| {
+            db.conn()
+                .execute(
+                    "INSERT INTO settings (key, value, updated_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(key) DO UPDATE SET
+                         value = excluded.value,
+                         updated_at = excluded.updated_at",
+                    params![ALLOWLIST_SETTINGS_KEY, json_str, unix_timestamp_secs()],
+                )
+                .map_err(|e| BrowserError::Storage(format!("Failed saving allowlist: {e}")))?;
+            Ok(())
+        })
+    }
+
+    pub fn load_additional_rules_text(&self, filter_txt: &str) {
+        let mut guard = self.rules.write().unwrap_or_else(|e| e.into_inner());
+        let mut extra_domains = HashSet::new();
+        let mut extra_tokens = Vec::new();
+        parse_filter_lines(filter_txt, &mut extra_domains, &mut extra_tokens);
+        guard.blocked_domains.extend(extra_domains);
+        for tok in extra_tokens {
+            if !guard.url_tokens.contains(&tok) {
+                guard.url_tokens.push(tok);
+            }
+        }
+    }
+
+    pub fn update_filter_list_from_https(
+        &self,
+        https_url: &str,
+        save_path: &Path,
+    ) -> Result<usize, BrowserError> {
+        let trimmed = https_url.trim();
+        if !trimmed.starts_with("https://")
+            || trimmed.starts_with('-')
+            || trimmed
+                .chars()
+                .any(|c| c.is_control() || c.is_ascii_whitespace())
+        {
+            return Err(BrowserError::InvalidUrl(
+                "Filter list update URL must be a valid https:// URL".to_string(),
+            ));
+        }
+
+        let output = Command::new("curl")
+            .args([
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "-fsSL",
+                "--max-time",
+                "15",
+                "--max-filesize",
+                "2097152",
+                trimmed,
+            ])
+            .output()
+            .map_err(|e| BrowserError::Io(format!("Failed running curl for filter list: {e}")))?;
+
+        if !output.status.success() {
+            return Err(BrowserError::Io(
+                "HTTPS filter list download failed".to_string(),
+            ));
+        }
+
+        let body = String::from_utf8(output.stdout)
+            .map_err(|e| BrowserError::Io(format!("Filter list is not valid UTF-8: {e}")))?;
+        write_atomic_no_follow(save_path, body.as_bytes(), 0o600)?;
+        self.load_additional_rules_text(&body);
+        Ok(self.rule_counts().0)
+    }
+}
+
+fn normalize_host_input(raw: &str) -> Result<String, BrowserError> {
+    let trimmed = raw.trim();
+    if let Some(host) = extract_lower_host(trimmed) {
+        return Ok(host);
+    }
+    let clean = trimmed.trim_matches('.').to_ascii_lowercase();
+    if clean.is_empty()
+        || clean.len() > 253
+        || !clean.contains('.')
+        || clean
+            .bytes()
+            .any(|b| !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+    {
+        return Err(BrowserError::InvalidUrl(format!(
+            "Invalid hostname '{raw}' for adblock allowlist"
+        )));
+    }
+    Ok(clean)
+}

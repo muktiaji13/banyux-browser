@@ -164,10 +164,12 @@ fn main() {
         }
     }
 
-    // 4. CLI `--status-json` & `--doctor` Latency (< 100 ms) and JSON Schema Check
+    // 4. CLI `--status-json` & `--doctor` Cold Latency (< 100 ms) and JSON Schema Check
     let browser_bin = locate_profile_binary("banyux-browser");
+    let engine_bin = locate_profile_binary("banyux-browser-bin");
     let helper_bin = locate_profile_binary("banyux-browser-helper");
     assert!(browser_bin.is_file(), "banyux-browser binary must exist");
+    assert!(engine_bin.is_file(), "banyux-browser-bin binary must exist");
     assert!(
         helper_bin.is_file(),
         "banyux-browser-helper binary must exist"
@@ -177,13 +179,6 @@ fn main() {
         std::env::temp_dir().join(format!("banyux_browser_s8_bench_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_root);
     fs::create_dir_all(&tmp_root).expect("create tmp root");
-
-    // Warm ELF page cache once (unstripped dev libcef.so is 1.4 GiB on disk) before measuring steady-state CLI latency
-    let warmup = Command::new(&browser_bin)
-        .arg("--version")
-        .output()
-        .expect("run --version warmup");
-    assert!(warmup.status.success());
 
     let t0 = Instant::now();
     let status_out = Command::new(&browser_bin)

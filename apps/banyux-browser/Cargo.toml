@@ -5,6 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+default-run = "banyux-browser"
+
+[[bin]]
+name = "banyux-browser"
+path = "src/main.rs"
+
+[[bin]]
+name = "banyux-browser-bin"
+path = "src/bin/banyux-browser-bin.rs"
 
 [dependencies]
 browser-common = { path = "../../crates/browser-common" }

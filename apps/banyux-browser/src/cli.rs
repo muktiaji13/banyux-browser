@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
-use browser_engine::runtime::LaunchOptions;
 use std::path::PathBuf;
 
 pub const ALLOWED_INTERNAL_PAGES: &[&str] = &[
@@ -17,13 +16,22 @@ pub const ALLOWED_INTERNAL_PAGES: &[&str] = &[
     "crash",
 ];
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParsedLaunchArgs {
+    pub profile_slug: Option<String>,
+    pub is_private: bool,
+    pub open_page: Option<String>,
+    pub extra_extension_dirs: Vec<PathBuf>,
+    pub initial_url_or_query: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
     Version,
     Help,
     Doctor,
     StatusJson,
-    Launch(Box<LaunchOptions>),
+    Launch(Box<ParsedLaunchArgs>),
 }
 
 pub fn parse_cli_args<I, S>(args: I) -> Result<CliCommand, String>
@@ -34,7 +42,7 @@ where
     let mut iter = args.into_iter().map(|s| s.as_ref().to_string());
     let _program = iter.next();
 
-    let mut opts = LaunchOptions::default();
+    let mut opts = ParsedLaunchArgs::default();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -101,6 +109,7 @@ where
     Ok(CliCommand::Launch(Box::new(opts)))
 }
 
+#[allow(dead_code)]
 pub fn help_text() -> &'static str {
     concat!(
         "BANYUX Browser (org.banyux.Browser) v0.1.0\n",

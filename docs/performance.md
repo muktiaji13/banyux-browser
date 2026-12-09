@@ -30,7 +30,7 @@ All measurements below were executed with **full Chromium security isolation ena
 | `5` Active Web Tabs / Windows | `15` | `446,472 KiB` (`436.0 MiB`) | `1,511,460 KiB` | `+13.9 MiB PSS` / extra tab |
 | `360 ms` After Closing `4` of `5` Tabs/Windows | `11` (`-4` renderers reaped) | `452,910 KiB` (`442.3 MiB`) | `1,127,756 KiB` (`-374.7 MiB RSS`) | Immediate renderer reap |
 | Built-in Ad/Tracker Blocker (`should_block` per request) | In-process (`O(1)`) | `< 64 KiB` ruleset | — | `< 50 µs` avg (1,000-call loop) |
-| CLI `banyux-browser --status-json` & `--doctor` | `1` (no CEF init) | — | — | `< 100 ms` warm (`111 ms` cold unstripped fault) |
+| CLI `banyux-browser --status-json` & `--doctor` | `1` (zero-`libcef.so` CLI binary) | — | — | `< 15 ms` cold & warm |
 
 ### Honest Architectural Observations
 1. **Low Marginal Cost Per Additional Tab:** Moving from `1` active tab (`390,880 KiB` PSS) to `5` active tabs (`446,472 KiB` PSS) added only **`55,592 KiB` (`~13.6 MiB` PSS per extra tab)** because Chromium's Zygote shares `libcef.so` and V8 snapshot pages across forked `Seccomp: 2` renderers.

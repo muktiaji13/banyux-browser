@@ -5,6 +5,7 @@ use crate::csrf::CapabilityToken;
 use crate::theme::{theme_attr, BANYUX_BASE_CSS};
 use browser_common::config::AppConfig;
 use browser_core::bookmarks::BookmarkNode;
+use browser_core::downloads::{DownloadRecord, DownloadState};
 use browser_core::history::HistoryEntry;
 use browser_core::profiles::ProfileRecord;
 
@@ -590,6 +591,155 @@ pub fn render_crash_page(
     );
 
     render_shell_document("crash", "Tab Crashed", cfg, nonce, None, &body, "")
+}
+
+pub fn render_downloads_page(
+    cfg: &AppConfig,
+    is_private: bool,
+    downloads: &[DownloadRecord],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let priv_note = if is_private {
+        "<div class=\"notice private\">Private-session downloads are tracked strictly in RAM (zero SQLite entries) and cleared from this list when all private windows for this profile close.</div>"
+    } else {
+        ""
+    };
+
+    let mut rows = String::new();
+    for dl in downloads {
+        let sha_html = match &dl.sha256 {
+            Some(sum) => format!("<code>{}</code>", html_escape(sum)),
+            None if dl.state == DownloadState::Completed => format!(
+                "<button class=\"dl-sha\" data-id=\"{}\">Calculate SHA-256</button>",
+                dl.id
+            ),
+            None => "<span class=\"muted\">Not calculated</span>".to_string(),
+        };
+
+        let mut actions = String::new();
+        match dl.state {
+            DownloadState::InProgress => {
+                actions.push_str(&format!(
+                    "<button class=\"dl-ctrl\" data-id=\"{id}\" data-act=\"pause\">Pause</button> \
+                     <button class=\"danger dl-ctrl\" data-id=\"{id}\" data-act=\"cancel\">Cancel</button>",
+                    id = dl.id
+                ));
+            }
+            DownloadState::Paused => {
+                actions.push_str(&format!(
+                    "<button class=\"dl-ctrl\" data-id=\"{id}\" data-act=\"resume\">Resume</button> \
+                     <button class=\"danger dl-ctrl\" data-id=\"{id}\" data-act=\"cancel\">Cancel</button>",
+                    id = dl.id
+                ));
+            }
+            DownloadState::Completed => {
+                actions.push_str(&format!(
+                    "<button class=\"dl-open\" data-id=\"{id}\">Open File</button> \
+                     <button class=\"dl-folder\" data-id=\"{id}\">Open Folder</button>",
+                    id = dl.id
+                ));
+            }
+            DownloadState::Cancelled | DownloadState::Failed => {
+                if let Some(err) = &dl.error_message {
+                    actions.push_str(&format!(
+                        "<span class=\"muted\">{}</span>",
+                        html_escape(err)
+                    ));
+                }
+            }
+        }
+
+        rows.push_str(&format!(
+            "<tr>\
+               <td><strong>{}</strong><div class=\"muted\">Source: {}</div><div class=\"muted\">Path: {}</div></td>\
+               <td><code>{}</code><div class=\"muted\">{} / {} B</div></td>\
+               <td>{sha_html}</td>\
+               <td>{actions}</td>\
+             </tr>",
+            html_escape(&dl.filename),
+            html_escape(&dl.url),
+            html_escape(&dl.destination),
+            dl.state.as_str(),
+            dl.received_bytes,
+            dl.total_bytes,
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str(
+            "<tr><td colspan=\"4\" class=\"muted\">No downloads recorded in this session/profile.</td></tr>",
+        );
+    }
+
+    let body = format!(
+        "{priv_note}\
+         <section class=\"card\">\
+           <h1>Downloads</h1>\
+           <p id=\"dl-msg\" class=\"muted\"></p>\
+           <table class=\"list\">\
+             <thead><tr><th>File &amp; Source</th><th>Progress</th><th>SHA-256 Checksum</th><th>Actions</th></tr></thead>\
+             <tbody>{rows}</tbody>\
+           </table>\
+         </section>"
+    );
+
+    let script = r#"
+      const msgEl = document.getElementById("dl-msg");
+      document.querySelectorAll(".dl-ctrl").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("downloads/control", {
+            id: Number(btn.dataset.id),
+            action: btn.dataset.act
+          });
+          window.location.reload();
+        });
+      });
+      document.querySelectorAll(".dl-sha").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await window.__banyuxPost("downloads/compute-sha256", { id: Number(btn.dataset.id) });
+            window.location.reload();
+          } catch (err) {
+            if (msgEl) { msgEl.textContent = err.message; }
+          }
+        });
+      });
+      document.querySelectorAll(".dl-open").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = Number(btn.dataset.id);
+          try {
+            const res = await window.__banyuxPost("downloads/open-file", { id, confirm_executable: false });
+            if (res.requires_confirmation) {
+              const ok = window.confirm("Security warning: '" + res.filename + "' is an executable or package. Open anyway?");
+              if (ok) {
+                await window.__banyuxPost("downloads/open-file", { id, confirm_executable: true });
+              }
+            }
+          } catch (err) {
+            if (msgEl) { msgEl.textContent = err.message; }
+          }
+        });
+      });
+      document.querySelectorAll(".dl-folder").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await window.__banyuxPost("downloads/open-folder", { id: Number(btn.dataset.id) });
+          } catch (err) {
+            if (msgEl) { msgEl.textContent = err.message; }
+          }
+        });
+      });
+    "#;
+
+    render_shell_document(
+        "downloads",
+        "Downloads",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        script,
+    )
 }
 
 pub fn render_placeholder_stage_page(

@@ -104,6 +104,7 @@ fn internal_pages_render_csp_locked_offline_html_and_honest_private_and_password
         "banyux://newtab?mode=private",
         "banyux://bookmarks",
         "banyux://history",
+        "banyux://downloads",
         "banyux://profiles",
         "banyux://settings#passwords",
         "banyux://crash?url=https%3A%2F%2Fexample.com&reason=renderer_terminated",

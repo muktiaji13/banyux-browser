@@ -8,6 +8,7 @@ use crate::pages;
 use browser_common::config::{AppConfig, CustomSearchEngine, SearchEnginePreset, ThemeMode};
 use browser_common::error::BrowserError;
 use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
+use browser_core::downloads::{spawn_xdg_open_safe, DownloadControlAction, OpenDownloadResult};
 use browser_core::BrowserCore;
 use serde::Deserialize;
 
@@ -111,6 +112,21 @@ struct BookmarkFolderPayload {
 #[derive(Deserialize)]
 struct IdPayload {
     id: i64,
+}
+
+#[derive(Deserialize)]
+struct DownloadControlPayload {
+    id: i64,
+    action: DownloadControlAction,
+}
+
+#[derive(Deserialize)]
+struct DownloadOpenPayload {
+    id: i64,
+    #[serde(default)]
+    confirm_executable: bool,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 #[derive(Deserialize)]
@@ -290,7 +306,18 @@ impl WebUiRouter {
                     pages::render_crash_page(&cfg, target.as_deref(), reason.as_deref(), &nonce),
                 )
             }
-            "downloads" | "privacy" | "extensions" | "diagnostics" => UiResponse::html_ok(
+            "downloads" => {
+                let list = self
+                    .core
+                    .downloads
+                    .list_downloads(req.profile_id, req.is_private)
+                    .unwrap_or_default();
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_downloads_page(&cfg, req.is_private, &list, &nonce, tok_opt),
+                )
+            }
+            "privacy" | "extensions" | "diagnostics" => UiResponse::html_ok(
                 &nonce,
                 pages::render_placeholder_stage_page(
                     &host,
@@ -476,6 +503,81 @@ impl WebUiRouter {
                 Ok(UiResponse::json_ok(
                     &serde_json::json!({ "ok": true, "settings": saved }),
                 ))
+            }
+            "downloads/list" => {
+                let items = self
+                    .core
+                    .downloads
+                    .list_downloads(req.profile_id, req.is_private)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "items": items }),
+                ))
+            }
+            "downloads/control" => {
+                let payload: DownloadControlPayload = parse_json(&req.body)?;
+                let updated = self.core.downloads.control_download(
+                    req.profile_id,
+                    req.is_private,
+                    payload.id,
+                    payload.action,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "download": updated }),
+                ))
+            }
+            "downloads/compute-sha256" => {
+                let payload: IdPayload = parse_json(&req.body)?;
+                let sha256 = self.core.downloads.compute_sha256_on_demand(
+                    req.profile_id,
+                    req.is_private,
+                    payload.id,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "sha256": sha256 }),
+                ))
+            }
+            "downloads/open-file" => {
+                let payload: DownloadOpenPayload = parse_json(&req.body)?;
+                match self.core.downloads.prepare_open_downloaded_file(
+                    req.profile_id,
+                    req.is_private,
+                    payload.id,
+                    payload.confirm_executable,
+                )? {
+                    OpenDownloadResult::RequiresExecutableConfirmation { risk, filename } => {
+                        Ok(UiResponse::json_ok(&serde_json::json!({
+                            "ok": true,
+                            "requires_confirmation": true,
+                            "risk": risk,
+                            "filename": filename
+                        })))
+                    }
+                    OpenDownloadResult::ReadyToLaunchXdgOpen { target_path } => {
+                        if !payload.dry_run {
+                            spawn_xdg_open_safe(&target_path)?;
+                        }
+                        Ok(UiResponse::json_ok(&serde_json::json!({
+                            "ok": true,
+                            "requires_confirmation": false,
+                            "opened": true
+                        })))
+                    }
+                }
+            }
+            "downloads/open-folder" => {
+                let payload: DownloadOpenPayload = parse_json(&req.body)?;
+                let folder = self.core.downloads.prepare_open_destination_folder(
+                    req.profile_id,
+                    req.is_private,
+                    payload.id,
+                )?;
+                if !payload.dry_run {
+                    spawn_xdg_open_safe(&folder)?;
+                }
+                Ok(UiResponse::json_ok(&serde_json::json!({
+                    "ok": true,
+                    "opened_folder": true
+                })))
             }
             _ => Ok(UiResponse::json_error(
                 404,

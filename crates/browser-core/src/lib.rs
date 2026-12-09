@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Mukutist
 
 pub mod bookmarks;
+pub mod downloads;
 pub mod history;
 pub mod private_session;
 pub mod profiles;
 pub mod tabs;
 
 use crate::bookmarks::BookmarkService;
+use crate::downloads::DownloadService;
 use crate::history::HistoryService;
 use crate::private_session::PrivateSessionManager;
 use crate::profiles::{ProfileRecord, ProfileService};
@@ -29,6 +31,7 @@ pub struct BrowserCore {
     pub tabs: TabSessionService,
     pub bookmarks: BookmarkService,
     pub history: HistoryService,
+    pub downloads: DownloadService,
 }
 
 impl BrowserCore {
@@ -47,6 +50,7 @@ impl BrowserCore {
         let tabs = TabSessionService::new(storage.clone(), private_sessions.clone());
         let bookmarks = BookmarkService::new(storage.clone());
         let history = HistoryService::new(storage.clone());
+        let downloads = DownloadService::new(storage.clone(), private_sessions.clone());
 
         let core = Self {
             paths,
@@ -58,6 +62,7 @@ impl BrowserCore {
             tabs,
             bookmarks,
             history,
+            downloads,
         };
         Ok((core, active_profile))
     }

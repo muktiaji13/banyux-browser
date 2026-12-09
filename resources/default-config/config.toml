@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Default Configuration for BANYUX Browser (org.banyux.Browser)
+
+homepage = "banyux://newtab"
+default_profile = "default"
+default_search_engine = "duckduckgo"
+https_first = true
+theme = "system"
+adblock_enabled = true
+restore_previous_session = false
+log_level = "info"

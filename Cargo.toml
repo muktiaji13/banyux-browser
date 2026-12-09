@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "apps/banyux-browser-helper",
+    "crates/browser-common",
     "crates/browser-engine",
 ]
 

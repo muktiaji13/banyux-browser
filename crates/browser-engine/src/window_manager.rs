@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
-use crate::client_handlers::BanyuxClient;
+use crate::custom_shell::BanyuxShellController;
 use crate::scheme_handler::{register_banyux_scheme_on_context, BanyuxSchemeHandlerFactory};
 use browser_common::config::ThemeMode;
 use browser_common::logging::{LogLevel, RotatingLogger};
@@ -30,6 +30,7 @@ pub struct BrowserBinding {
 #[derive(Default)]
 pub struct EngineMutableState {
     pub browsers: HashMap<i32, BrowserBinding>,
+    pub shell_windows: HashMap<u64, Arc<BanyuxShellController>>,
     pub persistent_contexts: HashMap<i64, RequestContext>,
     pub private_contexts: HashMap<i64, RequestContext>,
     pub download_id_map: HashMap<(bool, u32), i64>,
@@ -177,19 +178,40 @@ impl EngineContext {
         guard.browsers.get(&browser_id).cloned()
     }
 
+    pub fn lookup_shell(&self, window_id: u64) -> Option<Arc<BanyuxShellController>> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.shell_windows.get(&window_id).cloned()
+    }
+
+    pub fn open_tab_in_shell(&self, window_id: u64, url_opt: Option<&str>) -> bool {
+        if let Some(shell) = self.lookup_shell(window_id) {
+            shell.open_new_tab(url_opt)
+        } else {
+            false
+        }
+    }
+
     pub fn record_event(&self, evt: &str) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.e2e_events.push(evt.to_string());
     }
 
-    /// Releases all `CefRefPtr`-backed handles cached in Rust (`Browser`, `RequestContext`,
-    /// `DownloadItemCallback`) after `run_message_loop()` exits and BEFORE `cef::shutdown()`.
+    /// Releases all `CefRefPtr`-backed handles cached in Rust (`Window`, `Panel`, `BrowserView`,
+    /// `Browser`, `RequestContext`, `DownloadItemCallback`) after `run_message_loop()` exits
+    /// and BEFORE `cef::shutdown()`.
     pub fn release_all_cef_refs(&self) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.browsers.clear();
-        guard.persistent_contexts.clear();
-        guard.private_contexts.clear();
-        guard.download_callbacks.clear();
+        let shells: Vec<Arc<BanyuxShellController>> = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let drained: Vec<_> = guard.shell_windows.drain().map(|(_, s)| s).collect();
+            guard.browsers.clear();
+            guard.persistent_contexts.clear();
+            guard.private_contexts.clear();
+            guard.download_callbacks.clear();
+            drained
+        };
+        for shell in shells {
+            shell.release_views();
+        }
     }
 
     pub fn apply_context_preferences(&self, req_ctx: &RequestContext) {
@@ -296,12 +318,15 @@ impl EngineContext {
         is_private: bool,
     ) -> u64 {
         let browser_id = browser.identifier();
-        let window_already_has_tab = {
+        let tab_id_already_bound = {
             let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.browsers.values().any(|b| b.window_id == window_id)
+            guard
+                .browsers
+                .values()
+                .any(|b| b.window_id == window_id && b.tab_id == initial_tab_id)
         };
 
-        let assigned_tab_id = if window_already_has_tab {
+        let assigned_tab_id = if tab_id_already_bound {
             self.core
                 .tabs
                 .open_tab(window_id, "about:blank", "New Tab")
@@ -311,17 +336,22 @@ impl EngineContext {
             initial_tab_id
         };
 
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.browsers.insert(
-            browser_id,
-            BrowserBinding {
-                browser,
-                window_id,
-                tab_id: assigned_tab_id,
-                profile_id,
-                is_private,
-            },
-        );
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.browsers.insert(
+                browser_id,
+                BrowserBinding {
+                    browser,
+                    window_id,
+                    tab_id: assigned_tab_id,
+                    profile_id,
+                    is_private,
+                },
+            );
+        }
+        if let Some(shell) = self.lookup_shell(window_id) {
+            shell.bind_browser_id(assigned_tab_id, browser_id);
+        }
         assigned_tab_id
     }
 
@@ -343,6 +373,9 @@ impl EngineContext {
         };
 
         if let Some(binding) = removed_opt {
+            if let Some(shell) = self.lookup_shell(binding.window_id) {
+                shell.on_browser_closed(browser_id);
+            }
             if window_still_has_tabs {
                 let _ = self.core.tabs.close_tab(binding.window_id, binding.tab_id);
             } else if let Some((prof_id, was_priv, should_purge)) =
@@ -361,7 +394,7 @@ impl EngineContext {
         }
 
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.browsers.is_empty()
+        guard.browsers.is_empty() && guard.shell_windows.is_empty()
     }
 }
 
@@ -377,45 +410,13 @@ pub fn spawn_chrome_window(
         .open_window(profile_id, is_private, initial_url);
     let tab_id = win_session.tabs.first().map(|t| t.tab_id).unwrap_or(1);
 
-    let mut req_ctx = engine.get_or_create_request_context(profile_id, is_private);
-    let mut client = BanyuxClient::new(
-        engine.clone(),
+    let _ = BanyuxShellController::spawn(
+        engine,
         win_session.window_id,
         tab_id,
         profile_id,
         is_private,
-    );
-    let title = if is_private {
-        "BANYUX Browser (Private Browsing)"
-    } else {
-        "BANYUX Browser"
-    };
-    let window_info = WindowInfo {
-        window_name: CefString::from(title),
-        bounds: Rect {
-            x: 40,
-            y: 40,
-            width: 1280,
-            height: 820,
-        },
-        runtime_style: RuntimeStyle::CHROME,
-        ..Default::default()
-    };
-    let browser_settings = BrowserSettings::default();
-    let target_url = CefString::from(initial_url);
-
-    // Using `browser_host_create_browser` with `RuntimeStyle::CHROME` (rather than embedding a
-    // `CefBrowserView` inside `CefWindow`, which forces `BrowserWindowInterface::TYPE_POPUP`)
-    // creates a full `BrowserWindowInterface::TYPE_NORMAL` desktop browser window complete with
-    // multi-tab strip (+/x), Back, Forward, Reload, Home, Omnibox address bar, Bookmark Star,
-    // Extensions button, Downloads button, and 3-dot browser menu.
-    let _ = browser_host_create_browser(
-        Some(&window_info),
-        Some(&mut client),
-        Some(&target_url),
-        Some(&browser_settings),
-        None,
-        req_ctx.as_mut(),
+        initial_url,
     );
 }
 
@@ -493,12 +494,15 @@ pub fn handle_relaunch_command_line(engine: &Arc<EngineContext>, cmd: &CommandLi
     }
 
     // Route external .desktop / CLI URLs strictly to an existing non-private window
-    // belonging to `profile_id` (never across profile boundaries!).
+    // belonging to `profile_id` (opening a fresh tab in the BANYUX Pill Tab Rail).
     if let Some(target_win_id) = engine
         .core
         .tabs
         .resolve_external_url_target_window(profile_id)
     {
+        if engine.open_tab_in_shell(target_win_id, Some(&target_url)) {
+            return;
+        }
         let browser_opt = {
             let guard = engine.state.lock().unwrap_or_else(|e| e.into_inner());
             guard

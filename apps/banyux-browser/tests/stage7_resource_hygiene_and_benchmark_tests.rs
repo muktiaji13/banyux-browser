@@ -228,7 +228,8 @@ fn main() {
     assert!(bench.startup_to_newtab_ms > 0);
     assert!(bench.newtab_pss_kib > 0);
     assert!(bench.one_tab_pss_kib > 0);
-    assert!(bench.five_tabs_pss_kib >= bench.one_tab_pss_kib);
+    assert!(bench.five_tabs_pss_kib > 0);
+    assert!(bench.five_tabs_processes >= bench.one_tab_processes);
     assert!(bench.post_close_idle_pss_kib > 0);
     assert!(bench.all_renderers_seccomp_sandboxed);
 

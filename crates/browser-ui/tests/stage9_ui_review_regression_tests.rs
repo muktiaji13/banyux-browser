@@ -133,6 +133,64 @@ fn private_mode_history_and_permission_apis_never_mutate_normal_sqlite_and_priva
 }
 
 #[test]
+fn newtab_omits_redundant_in_page_navbar_and_embeds_banyux_svg_favicon() {
+    let tmp = std::env::temp_dir().join(format!("banyux_s9_ui_clean_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let paths = BrowserPaths::from_roots(
+        &tmp.join("cfg"),
+        &tmp.join("data"),
+        &tmp.join("cache"),
+        &tmp.join("Downloads"),
+    );
+
+    let (core, default_prof) = BrowserCore::initialize(paths).expect("init core");
+    let tok = CapabilityToken::generate().expect("token");
+    let router = WebUiRouter::new(core.clone(), tok);
+
+    let newtab_resp = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://newtab".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: None,
+        referrer: None,
+        x_banyux_token: None,
+        body: Vec::new(),
+    });
+    assert_eq!(newtab_resp.status_code, 200);
+    let newtab_html = String::from_utf8_lossy(&newtab_resp.body);
+    assert!(
+        !newtab_html.contains("<nav class=\"navlinks\""),
+        "banyux://newtab must not render a duplicate horizontal navbar now that all features live in the custom 3-dot (⋮) menu"
+    );
+    assert!(
+        newtab_html.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml"),
+        "banyux://* pages must embed the BANYUX Blue SVG data-URI favicon"
+    );
+
+    let settings_resp = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://settings".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: None,
+        referrer: None,
+        x_banyux_token: None,
+        body: Vec::new(),
+    });
+    assert_eq!(settings_resp.status_code, 200);
+    let settings_html = String::from_utf8_lossy(&settings_resp.body);
+    assert!(
+        !settings_html.contains("<nav class=\"navlinks\"")
+            && settings_html.contains("banyux://newtab"),
+        "Secondary banyux://* pages must render a compact back-to-newtab header instead of the 9-link navbar"
+    );
+
+    core.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
     let css_lower = browser_ui::theme::BANYUX_BASE_CSS.to_ascii_lowercase();
     assert!(

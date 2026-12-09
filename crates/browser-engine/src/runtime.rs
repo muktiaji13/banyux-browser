@@ -202,6 +202,40 @@ wrap_app! {
                 cmd.append_switch(Some(&CefString::from("no-default-browser-check")));
                 cmd.append_switch(Some(&CefString::from("disable-background-networking")));
                 cmd.append_switch(Some(&CefString::from("disable-sync")));
+                cmd.append_switch(Some(&CefString::from("disable-component-update")));
+                cmd.append_switch(Some(&CefString::from("disable-domain-reliability")));
+                cmd.append_switch(Some(&CefString::from(
+                    "disable-client-side-phishing-detection",
+                )));
+                cmd.append_switch_with_value(
+                    Some(&CefString::from("class")),
+                    Some(&CefString::from("org.banyux.Browser")),
+                );
+                cmd.append_switch_with_value(
+                    Some(&CefString::from("renderer-process-limit")),
+                    Some(&CefString::from("4")),
+                );
+                // Safe memory-footprint reduction: eliminates idle SpareRenderer (~100 MB),
+                // Chromecast MediaRouter, ML OptimizationGuide, Translate, and speculative
+                // Prerender/BackForwardCache renderer pools while keeping 100% Seccomp-BPF
+                // sandboxing (`no_sandbox = 0`), full Site Isolation, AND preserving all
+                // features CEF 158 itself pre-populated in `--disable-features`.
+                let disable_feat_key = CefString::from("disable-features");
+                let existing_disabled = if cmd.has_switch(Some(&disable_feat_key)) != 0 {
+                    CefString::from(&cmd.switch_value(Some(&disable_feat_key))).to_string()
+                } else {
+                    String::new()
+                };
+                let extra_disabled = "SpareRendererForSitePerProcess,BackForwardCache,Prerender2,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,Translate,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater";
+                let merged_disabled = if existing_disabled.trim().is_empty() {
+                    extra_disabled.to_string()
+                } else {
+                    format!("{},{extra_disabled}", existing_disabled.trim())
+                };
+                cmd.append_switch_with_value(
+                    Some(&disable_feat_key),
+                    Some(&CefString::from(merged_disabled.as_str())),
+                );
                 cmd.append_switch_with_value(
                     Some(&CefString::from("password-store")),
                     Some(&CefString::from("basic")),
@@ -447,11 +481,13 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let browsers: Vec<Browser> = {
+            let (browsers, shells) = {
                 let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.browsers.values().map(|b| b.browser.clone()).collect()
+                let b: Vec<Browser> = guard.browsers.values().map(|b| b.browser.clone()).collect();
+                let s: Vec<_> = guard.shell_windows.values().cloned().collect();
+                (b, s)
             };
-            if browsers.is_empty() {
+            if browsers.is_empty() && shells.is_empty() {
                 quit_message_loop();
                 return;
             }
@@ -460,6 +496,11 @@ wrap_task! {
                     host.close_browser(1);
                 }
             }
+            for sh in shells {
+                sh.close_shell_window();
+            }
+            let mut retry = E2eCloseAllTask::new(self.engine.clone());
+            let _ = post_delayed_task(ThreadId::UI, Some(&mut retry), 60);
         }
     }
 }

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Mukutist
 
 pub mod client_handlers;
+pub mod custom_shell;
 pub mod poc_smoke;
 pub mod runtime;
 pub mod sandbox_audit;

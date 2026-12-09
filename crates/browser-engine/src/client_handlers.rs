@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
+use crate::custom_shell::{post_open_tab_in_shell, CMD_BOOKMARK_PAGE, CMD_REOPEN_TAB};
 use crate::window_manager::{spawn_chrome_window, EngineContext};
 use browser_common::fs_safe::ensure_dir_no_symlink;
 use browser_common::logging::{sanitize_url_for_log, LogLevel};
@@ -18,6 +19,7 @@ use std::sync::Arc;
 const IDC_HOME: c_int = 33003;
 const IDC_NEW_WINDOW: c_int = 34000;
 const IDC_NEW_INCOGNITO_WINDOW: c_int = 34001;
+const IDC_NEW_TAB: c_int = 34014;
 const IDC_CLOSE_TAB: c_int = 34015;
 const IDC_RESTORE_TAB: c_int = 34028;
 const IDC_BOOKMARK_THIS_TAB: c_int = 35000;
@@ -105,9 +107,16 @@ wrap_command_handler! {
                     );
                     1
                 }
+                IDC_NEW_TAB => {
+                    if self.engine.open_tab_in_shell(self.window_id, None) {
+                        1
+                    } else {
+                        0
+                    }
+                }
                 IDC_CLOSE_TAB => {
                     if !self.is_private {
-                        if let Some(b) = browser {
+                        if let Some(b) = browser.as_ref() {
                             let active_tab_id =
                                 resolve_bound_tab_id(&self.engine, Some(b.identifier()), self.tab_id);
                             if let Some(f) = b.main_frame() {
@@ -122,61 +131,79 @@ wrap_command_handler! {
                             }
                         }
                     }
-                    // Return 0 so Chromium's native C++ tab strip closes the active tab cleanly;
-                    // `on_before_close` -> `unregister_browser` records/cleans the closed tab.
+                    if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                        if let Some(b_id) = browser.as_ref().map(|b| b.identifier()) {
+                            if let Some(binding) = self.engine.lookup_binding(b_id) {
+                                shell.request_close_tab(binding.tab_id);
+                                return 1;
+                            }
+                        }
+                        shell.request_close_active_tab();
+                        return 1;
+                    }
                     0
                 }
                 IDC_RESTORE_TAB => {
                     if self.is_private {
                         return 1;
                     }
+                    if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                        shell.execute_shell_command(CMD_REOPEN_TAB);
+                        return 1;
+                    }
                     let _ = self.engine.core.tabs.reopen_last_closed_tab(self.window_id);
-                    // Return 0 so Chrome's native TabRestoreService reopens the closed tab as a
-                    // brand-new tab in the TYPE_NORMAL tab strip without overwriting the current tab.
                     0
                 }
                 IDC_BOOKMARK_THIS_TAB => {
-                    if !self.is_private {
-                        if let Some(b) = browser {
-                            let active_tab_id =
-                                resolve_bound_tab_id(&self.engine, Some(b.identifier()), self.tab_id);
-                            if let Some(f) = b.main_frame() {
-                                let url = CefString::from(&f.url()).to_string();
-                                let saved_title = self
-                                    .engine
-                                    .core
-                                    .tabs
-                                    .list_windows()
-                                    .into_iter()
-                                    .find(|w| w.window_id == self.window_id)
-                                    .and_then(|w| {
-                                        w.tabs
-                                            .into_iter()
-                                            .find(|t| t.tab_id == active_tab_id)
-                                            .map(|t| t.title)
-                                    })
-                                    .filter(|t| !t.trim().is_empty())
-                                    .unwrap_or_else(|| url.clone());
-                                let _ = self.engine.core.bookmarks.add_bookmark(
-                                    self.profile_id,
-                                    None,
-                                    &saved_title,
-                                    &url,
-                                );
-                            }
-                        }
+                    if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                        shell.execute_shell_command(CMD_BOOKMARK_PAGE);
+                        return 1;
                     }
-                    // Return 0 so Chrome's native address-bar star lights up blue and shows the bookmark bubble.
                     0
                 }
-                IDC_SHOW_HISTORY
-                | IDC_SHOW_BOOKMARK_MANAGER
-                | IDC_SHOW_DOWNLOADS
-                | IDC_OPTIONS
-                | IDC_MANAGE_EXTENSIONS => {
-                    // Return 0 so Chrome's TYPE_NORMAL window opens a fresh tab (never overwriting the
-                    // user's active webpage tab!), and `on_before_browse` -> `map_chrome_internal_redirect`
-                    // seamlessly routes chrome://history|bookmarks|downloads|settings to banyux://*.
+                IDC_SHOW_HISTORY => {
+                    if self
+                        .engine
+                        .open_tab_in_shell(self.window_id, Some("banyux://history"))
+                    {
+                        return 1;
+                    }
+                    0
+                }
+                IDC_SHOW_BOOKMARK_MANAGER => {
+                    if self
+                        .engine
+                        .open_tab_in_shell(self.window_id, Some("banyux://bookmarks"))
+                    {
+                        return 1;
+                    }
+                    0
+                }
+                IDC_SHOW_DOWNLOADS => {
+                    if self
+                        .engine
+                        .open_tab_in_shell(self.window_id, Some("banyux://downloads"))
+                    {
+                        return 1;
+                    }
+                    0
+                }
+                IDC_OPTIONS => {
+                    if self
+                        .engine
+                        .open_tab_in_shell(self.window_id, Some("banyux://settings"))
+                    {
+                        return 1;
+                    }
+                    0
+                }
+                IDC_MANAGE_EXTENSIONS => {
+                    if self
+                        .engine
+                        .open_tab_in_shell(self.window_id, Some("banyux://extensions"))
+                    {
+                        return 1;
+                    }
                     0
                 }
                 _ => 0,
@@ -666,6 +693,23 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
+        fn on_address_change(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if !frame.map(|f| f.is_main() != 0).unwrap_or(false) {
+                return;
+            }
+            let url_str = url.map(|u| u.to_string()).unwrap_or_default();
+            let b_id = browser.as_ref().map(|b| b.identifier());
+            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
+            if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                shell.update_tab_url(active_tab_id, &url_str);
+            }
+        }
+
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title_str = title.map(|t| t.to_string()).unwrap_or_default();
             let b_id = browser.as_ref().map(|b| b.identifier());
@@ -681,6 +725,9 @@ wrap_display_handler! {
                 &title_str,
                 false,
             );
+            if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                shell.update_tab_title(active_tab_id, &title_str);
+            }
         }
 
         fn on_console_message(
@@ -712,6 +759,25 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: Option<&mut Browser>,
+            is_loading: c_int,
+            can_go_back: c_int,
+            can_go_forward: c_int,
+        ) {
+            let b_id = browser.as_ref().map(|b| b.identifier());
+            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
+            if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                shell.update_tab_loading(
+                    active_tab_id,
+                    is_loading != 0,
+                    can_go_back != 0,
+                    can_go_forward != 0,
+                );
+            }
+        }
+
         fn on_load_end(
             &self,
             browser: Option<&mut Browser>,
@@ -734,6 +800,9 @@ wrap_load_handler! {
                 &url,
                 false,
             );
+            if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                shell.update_tab_url(active_tab_id, &url);
+            }
             if http_status_code < 400 {
                 let _ = self.engine.core.history.record_visit(
                     self.profile_id,
@@ -776,6 +845,46 @@ wrap_life_span_handler! {
     }
 
     impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut c_int>,
+        ) -> c_int {
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            if self.engine.lookup_shell(self.window_id).is_some()
+                && !url.starts_with("devtools://")
+                && !url.starts_with("chrome-devtools://")
+            {
+                if url.is_empty()
+                    || url == "about:blank"
+                    || url.starts_with("chrome://new-tab-page")
+                    || url.starts_with("chrome://newtab")
+                {
+                    post_open_tab_in_shell(self.engine.clone(), self.window_id, None);
+                    return 1;
+                }
+                if url.starts_with("https://")
+                    || url.starts_with("http://")
+                    || url.starts_with("banyux://")
+                {
+                    post_open_tab_in_shell(self.engine.clone(), self.window_id, Some(url));
+                    return 1;
+                }
+            }
+            0
+        }
+
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(b) = browser.cloned() else {
                 return;

@@ -101,7 +101,6 @@ struct S9State {
     can_go_back_from_history: bool,
     initial_default_window_id: u64,
     type_normal_multitab_opened: bool,
-    newtab_wait_ticks: u8,
     fallback_newtab_requested: bool,
     fetch_probe_sent: bool,
     fetch_wait_ticks: u8,
@@ -114,11 +113,13 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let browsers: Vec<Browser> = {
+            let (browsers, shells) = {
                 let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.browsers.values().map(|b| b.browser.clone()).collect()
+                let b: Vec<Browser> = guard.browsers.values().map(|b| b.browser.clone()).collect();
+                let s: Vec<_> = guard.shell_windows.values().cloned().collect();
+                (b, s)
             };
-            if browsers.is_empty() {
+            if browsers.is_empty() && shells.is_empty() {
                 quit_message_loop();
                 return;
             }
@@ -127,8 +128,11 @@ wrap_task! {
                     host.close_browser(1);
                 }
             }
+            for sh in shells {
+                sh.close_shell_window();
+            }
             let mut retry = S9CloseAllTask::new(self.engine.clone());
-            let _ = post_delayed_task(ThreadId::UI, Some(&mut retry), 100);
+            let _ = post_delayed_task(ThreadId::UI, Some(&mut retry), 80);
         }
     }
 }
@@ -357,14 +361,12 @@ wrap_task! {
                                 .map(|b| b.browser.clone())
                         };
                         if let Some(b) = normal_b {
-                            s.can_go_back_from_history = b.can_go_back() != 0;
-                            // Execute IDC_NEW_TAB (34014) in the TYPE_NORMAL Chrome window!
-                            if let Some(host) = b.host() {
-                                host.execute_chrome_command(
-                                    34014,
-                                    WindowOpenDisposition::CURRENT_TAB,
-                                );
-                            }
+                            let shell_can_back = self
+                                .engine
+                                .lookup_shell(init_win_id)
+                                .map(|sh| sh.can_active_tab_go_back())
+                                .unwrap_or(false);
+                            s.can_go_back_from_history = (b.can_go_back() != 0) && shell_can_back;
                             if let Some(mf) = b.main_frame() {
                                 mf.load_url(Some(&CefString::from(
                                     "banyux://crash?reason=renderer_process_terminated",
@@ -374,47 +376,32 @@ wrap_task! {
                     }
                 }
                 5 => {
-                    let crash_served = events.iter().any(|e| e.contains(":banyux://crash"));
+                    let crash_loaded = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:") && e.contains(":banyux://crash")
+                    });
                     let init_win_id = s.initial_default_window_id;
-                    let tabs_in_init_win = {
-                        let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                        guard
-                            .browsers
-                            .values()
-                            .filter(|b| !b.is_private && b.window_id == init_win_id)
-                            .count()
-                    };
+                    if crash_loaded && !s.fallback_newtab_requested {
+                        s.fallback_newtab_requested = true;
+                        // Trigger Custom BANYUX Shell New Tab (`CMD_NEW_TAB`, wired to `+ Tab`, `Ctrl+T`, and `⋮ -> Tab Baru`)!
+                        if let Some(shell) = self.engine.lookup_shell(init_win_id) {
+                            shell.execute_shell_command(browser_engine::custom_shell::CMD_NEW_TAB);
+                        }
+                    }
+
+                    let tabs_in_init_win = self
+                        .engine
+                        .lookup_shell(init_win_id)
+                        .map(|sh| sh.tab_count())
+                        .unwrap_or(0);
                     if tabs_in_init_win >= 2 {
                         s.type_normal_multitab_opened = true;
                     }
-                    s.newtab_wait_ticks = s.newtab_wait_ticks.saturating_add(1);
 
                     let newtab_loaded = events.iter().any(|e| {
                         e.starts_with("LOAD_END:priv=false:") && e.contains(":banyux://newtab")
                     });
 
-                    if crash_served
-                        && s.newtab_wait_ticks >= 10
-                        && !newtab_loaded
-                        && !s.fallback_newtab_requested
-                    {
-                        s.fallback_newtab_requested = true;
-                        // Fallback when running RED against old TYPE_POPUP window where IDC_NEW_TAB failed:
-                        // load banyux://newtab once so we STILL catch Blink `Failed to fetch`!
-                        let normal_b = {
-                            let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
-                            guard
-                                .browsers
-                                .values()
-                                .find(|b| !b.is_private && b.window_id == init_win_id)
-                                .map(|b| b.browser.clone())
-                        };
-                        if let Some(mf) = normal_b.and_then(|b| b.main_frame()) {
-                            mf.load_url(Some(&CefString::from("banyux://newtab")));
-                        }
-                    }
-
-                    if crash_served && newtab_loaded && !s.fetch_probe_sent {
+                    if crash_loaded && newtab_loaded && !s.fetch_probe_sent {
                         s.fetch_probe_sent = true;
                         let candidates: Vec<Browser> = {
                             let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -464,7 +451,7 @@ wrap_task! {
                         s.fetch_wait_ticks = s.fetch_wait_ticks.saturating_add(1);
                     }
 
-                    if crash_served && (saw_fetch_result || s.fetch_wait_ticks >= 12) {
+                    if crash_loaded && (saw_fetch_result || s.fetch_wait_ticks >= 12) {
                         s.geo_auto_accepted = events
                             .iter()
                             .any(|e| e == "BANYUX_E2E_EVENT:GEO_GRANTED");
@@ -885,6 +872,14 @@ fn main() {
         final_st.chrome_accent_color, 0xFF0E_A5E9,
         "Live UX Fix #3 failed: native Chrome RequestContext color scheme is 0x{:08X}, expected BANYUX Blue 0xFF0EA5E9",
         final_st.chrome_accent_color
+    );
+
+    // Live UX Fix #4: Custom BANYUX CEF Views Shell (`CefWindow` + Command/Omnibox Deck + Custom 3-Dot `⋮` Menu + Pill Tab Rail + BANYUX Blue Window/App Icons + `org.banyux.Browser` WM_CLASS)
+    assert!(
+        events.iter().any(|e| {
+            e.starts_with("CUSTOM_SHELL_READY:wm_class=org.banyux.Browser:icon=true:menu_items=")
+        }),
+        "Live UX Fix #4 failed: window did not initialize Custom BANYUX Shell with org.banyux.Browser WM_CLASS, BANYUX PNG icons, and custom 3-dot menu! Events: {events:?}"
     );
 
     core.shutdown();

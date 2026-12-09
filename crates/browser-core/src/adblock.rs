@@ -72,23 +72,50 @@ fn parse_filter_lines(raw: &str, domains: &mut HashSet<String>, tokens: &mut Vec
     }
 }
 
+#[inline(always)]
+fn has_ascii_upper(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_uppercase() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn extract_host_slice(url: &str) -> Option<&str> {
-    let (_, after) = url.split_once("://")?;
-    let auth_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let after = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .or_else(|| url.split_once("://").map(|(_, rest)| rest))?;
+    let ab = after.as_bytes();
+    let mut auth_end = ab.len();
+    let mut idx = 0usize;
+    while idx < ab.len() {
+        let b = ab[idx];
+        if b == b'/' || b == b'?' || b == b'#' {
+            auth_end = idx;
+            break;
+        }
+        idx += 1;
+    }
     let authority = &after[..auth_end];
-    let host_port = authority
-        .rsplit_once('@')
-        .map(|(_, hp)| hp)
-        .unwrap_or(authority);
+    let host_port = match authority.rfind('@') {
+        Some(at) => &authority[at + 1..],
+        None => authority,
+    };
     if let Some(stripped) = host_port.strip_prefix('[') {
         let end_bracket = stripped.find(']')?;
         return Some(&host_port[..=end_bracket + 1]);
     }
-    let host = host_port
-        .split_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(host_port)
-        .trim_matches('.');
+    let host = match host_port.find(':') {
+        Some(colon) => &host_port[..colon],
+        None => host_port,
+    }
+    .trim_matches('.');
     if host.is_empty() {
         None
     } else {
@@ -264,7 +291,7 @@ impl PrivacyAdblockService {
             return BlockDecision::Allow;
         }
 
-        let lower_url: Cow<'_, str> = if ctx.request_url.bytes().any(|b| b.is_ascii_uppercase()) {
+        let lower_url: Cow<'_, str> = if has_ascii_upper(ctx.request_url) {
             Cow::Owned(ctx.request_url.to_ascii_lowercase())
         } else {
             Cow::Borrowed(ctx.request_url)
@@ -278,7 +305,7 @@ impl PrivacyAdblockService {
         };
         let top_host_opt: Option<Cow<'_, str>> = ctx.top_level_url.and_then(|u| {
             let slice = extract_host_slice(u)?;
-            if slice.bytes().any(|b| b.is_ascii_uppercase()) {
+            if has_ascii_upper(slice) {
                 Some(Cow::Owned(slice.to_ascii_lowercase()))
             } else {
                 Some(Cow::Borrowed(slice))
@@ -289,14 +316,16 @@ impl PrivacyAdblockService {
 
         if let Some(top_host) = top_host_opt.as_deref() {
             // Check per-site allowlist on top-level host and its parent suffixes
-            let mut cursor = top_host;
-            loop {
-                if guard.allowlisted_hosts.contains(cursor) {
-                    return BlockDecision::Allow;
-                }
-                match cursor.split_once('.') {
-                    Some((_, parent)) if parent.contains('.') => cursor = parent,
-                    _ => break,
+            if !guard.allowlisted_hosts.is_empty() {
+                let mut cursor = top_host;
+                loop {
+                    if guard.allowlisted_hosts.contains(cursor) {
+                        return BlockDecision::Allow;
+                    }
+                    match cursor.split_once('.') {
+                        Some((_, parent)) if parent.contains('.') => cursor = parent,
+                        _ => break,
+                    }
                 }
             }
 

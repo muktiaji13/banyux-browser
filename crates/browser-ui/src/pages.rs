@@ -12,6 +12,8 @@ use browser_core::permissions::SitePermissionRecord;
 use browser_core::profiles::ProfileRecord;
 use browser_core::resource::ProcessTreeSnapshot;
 
+const BANYUX_FAVICON_DATA_URI: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%230B1220' stroke='%230EA5E9' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2338BDF8' stroke-width='4'/%3E%3Cellipse cx='32' cy='32' rx='9' ry='18' fill='none' stroke='%237DD3FC' stroke-width='3'/%3E%3Cline x1='14' y1='32' x2='50' y2='32' stroke='%237DD3FC' stroke-width='3'/%3E%3C/svg%3E";
+
 pub fn html_escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 8);
     for ch in raw.chars() {
@@ -36,30 +38,19 @@ pub fn render_shell_document(
     body_html: &str,
     inline_script: &str,
 ) -> String {
-    let nav_items = [
-        ("newtab", "New Tab"),
-        ("bookmarks", "Bookmarks"),
-        ("history", "History"),
-        ("downloads", "Downloads"),
-        ("extensions", "Extensions"),
-        ("privacy", "Privacy"),
-        ("profiles", "Profiles"),
-        ("settings", "Settings"),
-        ("diagnostics", "Diagnostics"),
-    ];
-
-    let mut nav_html = String::new();
-    for (host, label) in nav_items {
-        let cls = if host == active_host {
-            " class=\"active\""
-        } else {
-            ""
-        };
-        nav_html.push_str(&format!(
-            "<a href=\"banyux://{host}\"{cls}>{}</a>",
-            html_escape(label)
-        ));
-    }
+    // All internal sections live inside the custom BANYUX 3-dot (⋮) menu in the native window shell.
+    // Omit any in-page header on `banyux://newtab`, and render only a compact back-to-newtab bar on subpages.
+    let header_html = if active_host == "newtab" {
+        String::new()
+    } else {
+        format!(
+            "<header class=\"topbar\">\
+               <a class=\"brand\" href=\"banyux://newtab\"><span class=\"brand-dot\" aria-hidden=\"true\"></span><span>BANYUX Browser</span> <span class=\"muted\">/ {section}</span></a>\
+               <a class=\"btn\" href=\"banyux://newtab\">\u{2190} New Tab</a>\
+             </header>",
+            section = html_escape(title)
+        )
+    };
 
     let token_val = token_opt.map(|t| t.as_hex()).unwrap_or("");
 
@@ -69,14 +60,12 @@ pub fn render_shell_document(
          <head>\n\
            <meta charset=\"utf-8\">\n\
            <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+           <link rel=\"icon\" type=\"image/svg+xml\" href=\"{favicon}\">\n\
            <title>{title} — BANYUX Browser</title>\n\
            <style nonce=\"{nonce}\">{css}</style>\n\
          </head>\n\
          <body>\n\
-           <header class=\"topbar\">\n\
-             <a class=\"brand\" href=\"banyux://newtab\"><span class=\"brand-dot\" aria-hidden=\"true\"></span><span>BANYUX Browser</span></a>\n\
-             <nav class=\"navlinks\" aria-label=\"Internal Browser Pages\">{nav_html}</nav>\n\
-           </header>\n\
+           {header_html}\n\
            <main class=\"container\">\n\
              {body_html}\n\
            </main>\n\
@@ -103,10 +92,11 @@ pub fn render_shell_document(
          </body>\n\
          </html>\n",
         theme = theme_attr(cfg.theme),
+        favicon = BANYUX_FAVICON_DATA_URI,
         title = html_escape(title),
         nonce = html_escape(nonce),
         css = BANYUX_BASE_CSS,
-        nav_html = nav_html,
+        header_html = header_html,
         body_html = body_html,
         token_val = html_escape(token_val),
         inline_script = inline_script,
@@ -1233,8 +1223,8 @@ pub fn render_diagnostics_page(
            <p class=\"muted\">Sampled directly from Linux <code>/proc/&lt;pid&gt;/smaps_rollup</code> (Proportional Set Size) with zero background timers when this page is closed.</p>\
            <ul>\
              <li><strong>Engine:</strong> CEF <code>158.0.7</code> / Chromium <code>158.0.8127.108</code> (<code>CEF_RUNTIME_STYLE_CHROME</code>)</li>\
-             <li><strong>Total Process Tree PSS:</strong> <strong>{} KiB ({:.1} MiB)</strong> across {} processes</li>\
-             <li><strong>Summed VmRSS (unshared double-counted):</strong> {} KiB</li>\
+             <li><strong>Total Process Tree PSS (Actual Physical RAM):</strong> <strong>{} KiB ({:.1} MiB)</strong> across {} processes</li>\
+             <li><strong>Summed VmRSS (Task Manager sum, shared libcef.so double-counted):</strong> {} KiB ({:.1} MiB)</li>\
              <li><strong>Renderer Seccomp-BPF Sandbox:</strong> <strong>{}</strong> ({} active renderer processes)</li>\
              <li><strong>WAL SQLite Database Size:</strong> {} KiB</li>\
            </ul>\
@@ -1250,6 +1240,7 @@ pub fn render_diagnostics_page(
         (snapshot.total_pss_kib as f64) / 1024.0,
         snapshot.total_processes,
         snapshot.total_rss_kib,
+        (snapshot.total_rss_kib as f64) / 1024.0,
         if snapshot.all_renderers_seccomp_sandboxed {
             "Verified Active (Seccomp: 2)"
         } else if snapshot.renderer_processes == 0 {

@@ -51,6 +51,20 @@ wrap_task! {
     }
 }
 
+wrap_task! {
+    struct LaunchProfileWindowTask {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let hp = self.engine.core.config().homepage;
+            spawn_chrome_window(&self.engine, self.profile_id, false, &hp);
+        }
+    }
+}
+
 pub struct EngineContext {
     pub core: BrowserCore,
     pub router: WebUiRouter,
@@ -136,6 +150,16 @@ impl EngineContext {
             }
         }));
 
+        let weak_prof = Arc::downgrade(&ctx);
+        ctx.core
+            .set_on_launch_profile_window_hook(Arc::new(move |profile_id| -> bool {
+                let Some(engine) = weak_prof.upgrade() else {
+                    return false;
+                };
+                let mut task = LaunchProfileWindowTask::new(engine, profile_id);
+                post_task(ThreadId::UI, Some(&mut task)) != 0
+            }));
+
         ctx
     }
 
@@ -189,6 +213,37 @@ impl EngineContext {
         } else {
             false
         }
+    }
+
+    pub fn open_url_in_active_or_new_shell(
+        self: &Arc<Self>,
+        profile_id: i64,
+        url_opt: Option<&str>,
+    ) {
+        if let Some(win_id) = self
+            .core
+            .tabs
+            .resolve_external_url_target_window(profile_id)
+        {
+            if self.open_tab_in_shell(win_id, url_opt) {
+                return;
+            }
+        }
+        let fallback_shell = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .shell_windows
+                .values()
+                .find(|s| !s.is_private && s.profile_id == profile_id)
+                .cloned()
+        };
+        if let Some(shell) = fallback_shell {
+            let _ = shell.open_new_tab(url_opt);
+            return;
+        }
+        let hp = self.core.config().homepage;
+        let target = url_opt.unwrap_or(&hp);
+        spawn_chrome_window(self, profile_id, false, target);
     }
 
     pub fn record_event(&self, evt: &str) {

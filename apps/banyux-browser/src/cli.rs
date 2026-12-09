@@ -13,6 +13,7 @@ pub const ALLOWED_INTERNAL_PAGES: &[&str] = &[
     "privacy",
     "profiles",
     "diagnostics",
+    "about",
     "crash",
 ];
 

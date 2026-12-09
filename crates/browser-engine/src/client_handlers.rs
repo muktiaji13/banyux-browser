@@ -14,7 +14,8 @@ use cef::*;
 use std::os::raw::c_int;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 // Verified CEF 158 Chrome Runtime Command IDs (`include/cef_command_ids.h`)
 const IDC_HOME: c_int = 33003;
@@ -252,6 +253,24 @@ wrap_resource_request_handler! {
     }
 }
 
+wrap_task! {
+    struct DeferredFrameLoadUrlTask {
+        frame: Frame,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            self.frame.load_url(Some(&CefString::from(self.url.as_str())));
+        }
+    }
+}
+
+fn post_frame_load_url(frame: &Frame, url: String) {
+    let mut task = DeferredFrameLoadUrlTask::new(frame.clone(), url);
+    let _ = post_task(ThreadId::UI, Some(&mut task));
+}
+
 wrap_request_handler! {
     struct BanyuxRequestHandler {
         engine: Arc<EngineContext>,
@@ -314,7 +333,7 @@ wrap_request_handler! {
                 BrowseInterceptDecision::Allow => 0,
                 BrowseInterceptDecision::RedirectInternal(target) => {
                     if is_main {
-                        f.load_url(Some(&CefString::from(target.as_str())));
+                        post_frame_load_url(f, target);
                     }
                     1
                 }
@@ -342,7 +361,7 @@ wrap_request_handler! {
                             percent_encode_query_component(&scheme),
                             percent_encode_query_component(&origin)
                         );
-                        f.load_url(Some(&CefString::from(confirm_url.as_str())));
+                        post_frame_load_url(f, confirm_url);
                     }
                     1
                 }
@@ -690,11 +709,60 @@ wrap_permission_handler! {
     }
 }
 
+wrap_download_image_callback! {
+    struct TabFaviconDownloadCallback {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        icon_url: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            _http_status_code: c_int,
+            image: Option<&mut Image>,
+        ) {
+            let Some(img) = image.cloned() else {
+                return;
+            };
+            if img.is_empty() != 0 || img.width() == 0 {
+                return;
+            }
+            if let Some(shell) = self.engine.lookup_shell(self.window_id) {
+                shell.update_tab_favicon(self.tab_id, &self.icon_url, img);
+            }
+        }
+    }
+}
+
+fn select_best_favicon_url(candidates: &[String]) -> Option<String> {
+    let valid: Vec<&String> = candidates
+        .iter()
+        .filter(|u| {
+            u.starts_with("https://")
+                || u.starts_with("http://")
+                || u.starts_with("chrome-extension://")
+        })
+        .collect();
+    if let Some(bitmap_url) = valid.iter().find(|u| {
+        let lower = u.to_ascii_lowercase();
+        let path_part = lower.split(['?', '#']).next().unwrap_or(&lower);
+        !path_part.ends_with(".svg")
+    }) {
+        return Some((*bitmap_url).clone());
+    }
+    valid.first().map(|u| (*u).clone())
+}
+
 wrap_display_handler! {
     struct BanyuxDisplayHandler {
         engine: Arc<EngineContext>,
         window_id: u64,
         tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
     }
 
     impl DisplayHandler {
@@ -709,30 +777,62 @@ wrap_display_handler! {
             }
             let url_str = url.map(|u| u.to_string()).unwrap_or_default();
             let b_id = browser.as_ref().map(|b| b.identifier());
-            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
+            let bound_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
             if let Some(shell) = self.engine.lookup_shell(self.window_id) {
-                shell.update_tab_url(active_tab_id, &url_str);
+                shell.update_tab_url(bound_tab_id, &url_str);
             }
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title_str = title.map(|t| t.to_string()).unwrap_or_default();
             let b_id = browser.as_ref().map(|b| b.identifier());
-            let active_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
+            let bound_tab_id = resolve_bound_tab_id(&self.engine, b_id, self.tab_id);
             let url_str = browser
                 .and_then(|b| b.main_frame())
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_default();
             let _ = self.engine.core.tabs.update_tab_navigation(
                 self.window_id,
-                active_tab_id,
+                bound_tab_id,
                 &url_str,
                 &title_str,
                 false,
             );
+            let _ = self.engine.core.history.update_title_async(
+                self.profile_id,
+                self.is_private,
+                url_str,
+                title_str.clone(),
+            );
             if let Some(shell) = self.engine.lookup_shell(self.window_id) {
-                shell.update_tab_title(active_tab_id, &title_str);
+                shell.update_tab_title(bound_tab_id, &title_str);
             }
+        }
+
+        fn on_favicon_urlchange(
+            &self,
+            browser: Option<&mut Browser>,
+            icon_urls: Option<&mut CefStringList>,
+        ) {
+            let (Some(b), Some(list)) = (browser, icon_urls) else {
+                return;
+            };
+            let raw_list: *mut sys::_cef_string_list_t = list.into();
+            let candidates: Vec<String> = CefStringList::from(raw_list).into_iter().collect();
+            let Some(best_url) = select_best_favicon_url(&candidates) else {
+                return;
+            };
+            let bound_tab_id = resolve_bound_tab_id(&self.engine, Some(b.identifier()), self.tab_id);
+            let Some(host) = b.host() else {
+                return;
+            };
+            let mut cb = TabFaviconDownloadCallback::new(
+                self.engine.clone(),
+                self.window_id,
+                bound_tab_id,
+                best_url.clone(),
+            );
+            host.download_image(Some(&CefString::from(best_url.as_str())), 1, 32, 0, Some(&mut cb));
         }
 
         fn on_console_message(
@@ -857,7 +957,7 @@ wrap_life_span_handler! {
             _popup_id: c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
+            target_disposition: WindowOpenDisposition,
             _user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
@@ -866,6 +966,11 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
+            // Preserve true popup windows (such as Google OAuth Sign-In dialogs) so `window.opener`
+            // remains connected for postMessage authentication callbacks.
+            if target_disposition == WindowOpenDisposition::NEW_POPUP {
+                return 0;
+            }
             let url = target_url.map(|u| u.to_string()).unwrap_or_default();
             if self.engine.lookup_shell(self.window_id).is_some()
                 && !url.starts_with("devtools://")
@@ -882,6 +987,7 @@ wrap_life_span_handler! {
                 if url.starts_with("https://")
                     || url.starts_with("http://")
                     || url.starts_with("banyux://")
+                    || url.starts_with("chrome-extension://")
                 {
                     post_open_tab_in_shell(self.engine.clone(), self.window_id, Some(url));
                     return 1;
@@ -901,6 +1007,15 @@ wrap_life_span_handler! {
                 self.profile_id,
                 self.is_private,
             );
+        }
+
+        fn do_close(&self, browser: Option<&mut Browser>) -> c_int {
+            if let (Some(b), Some(shell)) = (browser, self.engine.lookup_shell(self.window_id)) {
+                if shell.intercept_alloy_tab_do_close(b.identifier()) {
+                    return 1;
+                }
+            }
+            0
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
@@ -939,6 +1054,8 @@ wrap_client! {
                 self.engine.clone(),
                 self.window_id,
                 self.tab_id,
+                self.profile_id,
+                self.is_private,
             ))
         }
 
@@ -985,6 +1102,189 @@ wrap_client! {
                 self.tab_id,
                 self.profile_id,
                 self.is_private,
+            ))
+        }
+    }
+}
+
+wrap_task! {
+    struct RedirectDefaultClientToShellTask {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        target_url: Option<String>,
+        open_tab: bool,
+        stock_browser: Option<Browser>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if self.open_tab {
+                self.engine
+                    .open_url_in_active_or_new_shell(self.profile_id, self.target_url.as_deref());
+                self.engine
+                    .record_event("DEFAULT_CLIENT_REDIRECTED_TO_SHELL");
+            }
+            if let Some(b) = &self.stock_browser {
+                if let Some(host) = b.host() {
+                    host.close_browser(1);
+                }
+            }
+        }
+    }
+}
+
+fn strip_url_query_and_slash(raw: &str) -> &str {
+    raw.split(['?', '#'])
+        .next()
+        .unwrap_or(raw)
+        .trim_end_matches('/')
+}
+
+fn handle_default_client_navigation(
+    engine: &Arc<EngineContext>,
+    profile_id: i64,
+    redirected: &AtomicBool,
+    startup_dedup_url: &Mutex<Option<String>>,
+    url: &str,
+    stock_browser: Option<Browser>,
+) {
+    if url.is_empty() || url == "about:blank" {
+        return;
+    }
+    if !redirected.swap(true, Ordering::SeqCst) {
+        let is_dup_startup = {
+            let mut guard = startup_dedup_url.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(expected) = guard.as_ref() {
+                let exact_match = expected.trim_end_matches('/') == url.trim_end_matches('/');
+                let base_match = !expected.starts_with("banyux://")
+                    && strip_url_query_and_slash(expected) == strip_url_query_and_slash(url);
+                if exact_match || base_match {
+                    *guard = None;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        let target_opt =
+            if url.starts_with("chrome://newtab") || url.starts_with("chrome://new-tab-page") {
+                None
+            } else {
+                Some(url.to_string())
+            };
+        let mut task = RedirectDefaultClientToShellTask::new(
+            engine.clone(),
+            profile_id,
+            target_opt,
+            !is_dup_startup,
+            stock_browser,
+        );
+        let _ = post_task(ThreadId::UI, Some(&mut task));
+    }
+}
+
+wrap_request_handler! {
+    struct DefaultClientRedirectReqHandler {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        redirected: Arc<AtomicBool>,
+        startup_dedup_url: Arc<Mutex<Option<String>>>,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            _is_redirect: c_int,
+        ) -> c_int {
+            let (Some(f), Some(req)) = (frame, request) else {
+                return 0;
+            };
+            if f.is_main() == 0 {
+                return 0;
+            }
+            let url = CefString::from(&req.url()).to_string();
+            if url.is_empty() || url == "about:blank" {
+                return 0;
+            }
+            handle_default_client_navigation(
+                &self.engine,
+                self.profile_id,
+                &self.redirected,
+                &self.startup_dedup_url,
+                &url,
+                browser.cloned(),
+            );
+            1
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct DefaultClientRedirectLoadHandler {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        redirected: Arc<AtomicBool>,
+        startup_dedup_url: Arc<Mutex<Option<String>>>,
+    }
+
+    impl LoadHandler {
+        fn on_load_start(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            let Some(f) = frame else {
+                return;
+            };
+            if f.is_main() == 0 {
+                return;
+            }
+            let url = CefString::from(&f.url()).to_string();
+            handle_default_client_navigation(
+                &self.engine,
+                self.profile_id,
+                &self.redirected,
+                &self.startup_dedup_url,
+                &url,
+                browser.cloned(),
+            );
+        }
+    }
+}
+
+// Intercepts stock Chromium windows created internally by Chrome extensions (e.g. post-install
+// welcome tabs via `chrome.tabs.create`) and opens them as a new tab inside BANYUX Browser.
+wrap_client! {
+    pub struct BanyuxDefaultRedirectClient {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        redirected: Arc<AtomicBool>,
+        startup_dedup_url: Arc<Mutex<Option<String>>>,
+    }
+
+    impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(DefaultClientRedirectReqHandler::new(
+                self.engine.clone(),
+                self.profile_id,
+                self.redirected.clone(),
+                self.startup_dedup_url.clone(),
+            ))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(DefaultClientRedirectLoadHandler::new(
+                self.engine.clone(),
+                self.profile_id,
+                self.redirected.clone(),
+                self.startup_dedup_url.clone(),
             ))
         }
     }

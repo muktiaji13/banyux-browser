@@ -20,6 +20,7 @@ const TRUSTED_BANYUX_PAGE_HOSTS: &[&str] = &[
     "privacy",
     "extensions",
     "diagnostics",
+    "about",
     "crash",
 ];
 

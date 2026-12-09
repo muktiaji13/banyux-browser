@@ -401,6 +401,7 @@ impl WebUiRouter {
                     pages::render_diagnostics_page(&cfg, &snap, db_bytes, &nonce, tok_opt),
                 )
             }
+            "about" => UiResponse::html_ok(&nonce, pages::render_about_page(&cfg, &nonce, tok_opt)),
             _ => UiResponse::json_error(404, "Not Found", "Unknown banyux:// internal page"),
         }
     }
@@ -558,6 +559,20 @@ impl WebUiRouter {
                 let payload: ProfileDeletePayload = parse_json(&req.body)?;
                 self.core.profiles.delete_profile(&payload.slug)?;
                 Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
+            }
+            "profiles/launch" => {
+                let payload: ProfileDeletePayload = parse_json(&req.body)?;
+                let prof = self
+                    .core
+                    .profiles
+                    .get_by_slug(&payload.slug)?
+                    .ok_or_else(|| {
+                        BrowserError::Storage(format!("Profile '{}' does not exist", payload.slug))
+                    })?;
+                let launched = self.core.launch_profile_window(prof.id);
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "launched": launched }),
+                ))
             }
             "settings/get" => {
                 let cfg = self.core.config();

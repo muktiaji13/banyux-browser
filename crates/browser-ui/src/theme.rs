@@ -147,6 +147,7 @@ main.container {
   border-radius: 12px;
   padding: 18px;
   margin-bottom: 16px;
+  overflow: hidden;
 }
 .card h1, .card h2, .card h3 {
   margin-top: 0;
@@ -434,13 +435,43 @@ button.danger {
 }
 table.list {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
+}
+table.list th.col-num {
+  width: 92px;
+}
+table.list th.col-act {
+  width: 112px;
+}
+table.list th.col-med {
+  width: 165px;
+}
+table.list th.col-wide-act {
+  width: 215px;
+}
+.flex-title {
+  margin: 0;
+  flex: 1 1 auto;
+}
+.brand-about-mark {
+  width: 56px;
+  height: 56px;
 }
 table.list th, table.list td {
   text-align: left;
   padding: 9px 6px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trunc-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 ul.clean-list {
   list-style: none;

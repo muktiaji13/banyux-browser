@@ -207,6 +207,34 @@ impl HistoryService {
         })
     }
 
+    pub fn update_title_async(
+        &self,
+        profile_id: i64,
+        is_private: bool,
+        url: String,
+        title: String,
+    ) -> Result<(), BrowserError> {
+        if !should_record_url(&url, is_private) || title.trim().is_empty() {
+            return Ok(());
+        }
+        let url_owned = url.trim().to_string();
+        let clean_title: String = title.trim().chars().take(256).collect();
+        if clean_title == url_owned {
+            return Ok(());
+        }
+        self.storage.execute_async(move |db| {
+            db.conn()
+                .execute(
+                    "UPDATE history SET title = ?1 WHERE profile_id = ?2 AND url = ?3",
+                    params![clean_title, profile_id, url_owned],
+                )
+                .map_err(|e| {
+                    BrowserError::Storage(format!("Failed updating history title: {e}"))
+                })?;
+            Ok(())
+        })
+    }
+
     pub fn clear_all(&self, profile_id: i64) -> Result<usize, BrowserError> {
         self.storage.call(move |db| {
             db.conn()
@@ -230,7 +258,11 @@ fn upsert_history_row(
         "INSERT INTO history (profile_id, url, title, visit_count, last_visited_at)
          VALUES (?1, ?2, ?3, 1, ?4)
          ON CONFLICT(profile_id, url) DO UPDATE SET
-             title = excluded.title,
+             title = CASE
+                 WHEN excluded.title = excluded.url AND history.title != history.url
+                 THEN history.title
+                 ELSE excluded.title
+             END,
              visit_count = history.visit_count + 1,
              last_visited_at = excluded.last_visited_at",
         params![profile_id, url, title, now],

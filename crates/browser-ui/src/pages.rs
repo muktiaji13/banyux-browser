@@ -128,14 +128,14 @@ pub fn render_newtab_page(
             "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"5\" width=\"19\" height=\"14\" rx=\"4\"/><polygon points=\"10,9 15.5,12 10,15\" fill=\"currentColor\" stroke=\"none\"/></svg>",
         ),
         (
+            "Google",
+            "https://www.google.com",
+            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><line x1=\"20\" y1=\"20\" x2=\"16.2\" y2=\"16.2\"/></svg>",
+        ),
+        (
             "GitHub",
             "https://github.com",
             "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"16 18 22 12 16 6\"/><polyline points=\"8 6 2 12 8 18\"/></svg>",
-        ),
-        (
-            "DuckDuckGo",
-            "https://duckduckgo.com",
-            "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><line x1=\"20\" y1=\"20\" x2=\"16.2\" y2=\"16.2\"/></svg>",
         ),
         (
             "Wikipedia",
@@ -309,19 +309,20 @@ pub fn render_bookmarks_page(
     for node in bookmarks {
         let kind = if node.is_folder { "Folder" } else { "Link" };
         let url_cell = match &node.url {
-            Some(u) => format!("<a href=\"{}\">{}</a>", html_escape(u), html_escape(u)),
+            Some(u) => {
+                let esc_u = html_escape(u);
+                format!("<a class=\"trunc-line\" href=\"{esc_u}\" title=\"{esc_u}\">{esc_u}</a>")
+            }
             None => "<span class=\"muted\">-</span>".to_string(),
         };
+        let esc_title = html_escape(&node.title);
         rows.push_str(&format!(
             "<tr>\
-               <td>{}</td>\
-               <td><strong>{}</strong></td>\
-               <td>{}</td>\
+               <td>{kind}</td>\
+               <td><strong class=\"trunc-line\" title=\"{esc_title}\">{esc_title}</strong></td>\
+               <td>{url_cell}</td>\
                <td><button class=\"danger bm-del\" data-id=\"{}\">Delete</button></td>\
              </tr>",
-            kind,
-            html_escape(&node.title),
-            url_cell,
             node.id
         ));
     }
@@ -347,7 +348,7 @@ pub fn render_bookmarks_page(
          </section>\
          <section class=\"card\">\
            <table class=\"list\">\
-             <thead><tr><th>Type</th><th>Title</th><th>URL</th><th>Action</th></tr></thead>\
+             <thead><tr><th style=\"width:76px\">Type</th><th style=\"width:210px\">Title</th><th>URL</th><th style=\"width:96px\">Action</th></tr></thead>\
              <tbody>{rows}</tbody>\
            </table>\
          </section>"
@@ -412,17 +413,18 @@ pub fn render_history_page_scoped(
 ) -> String {
     let mut rows = String::new();
     for entry in entries {
+        let esc_url = html_escape(&entry.url);
+        let esc_title = html_escape(&entry.title);
         rows.push_str(&format!(
             "<tr>\
-               <td><a href=\"{}\">{}</a><div class=\"muted\">{}</div></td>\
+               <td>\
+                 <a class=\"trunc-line\" href=\"{esc_url}\" title=\"{esc_title}\">{esc_title}</a>\
+                 <div class=\"muted trunc-line\" title=\"{esc_url}\">{esc_url}</div>\
+               </td>\
                <td>{}</td>\
                <td><button class=\"danger hist-del\" data-id=\"{}\">Remove</button></td>\
              </tr>",
-            html_escape(&entry.url),
-            html_escape(&entry.title),
-            html_escape(&entry.url),
-            entry.visit_count,
-            entry.id
+            entry.visit_count, entry.id
         ));
     }
     if rows.is_empty() {
@@ -445,11 +447,11 @@ pub fn render_history_page_scoped(
     let body = format!(
         "<section class=\"card\">\
            <div class=\"row\">\
-             <h1 style=\"margin:0;flex:1\">Browsing History</h1>\
+             <h1 class=\"flex-title\">Browsing History</h1>\
              {clear_btn_html}\
            </div>\
            <table class=\"list\">\
-             <thead><tr><th>Page</th><th>Visits</th><th>Action</th></tr></thead>\
+             <thead><tr><th>Page</th><th class=\"col-num\">Visits</th><th class=\"col-act\">Action</th></tr></thead>\
              <tbody>{rows}</tbody>\
            </table>\
          </section>"
@@ -484,38 +486,39 @@ pub fn render_profiles_page(
     let mut rows = String::new();
     for prof in profiles {
         let badge = if prof.id == active_profile_id {
-            " <code>active</code>"
+            " <span class=\"badge\">Active</span>"
         } else {
             ""
         };
+        let esc_slug = html_escape(&prof.slug);
+        let esc_name = html_escape(&prof.name);
+        let esc_dir = html_escape(&prof.directory);
+        let open_btn =
+            format!("<button class=\"prof-open\" data-slug=\"{esc_slug}\">Open Window</button>");
         let del_btn = if prof.slug == "default" {
             "<span class=\"muted\">Primary</span>".to_string()
         } else {
-            format!(
-                "<button class=\"danger prof-del\" data-slug=\"{}\">Delete</button>",
-                html_escape(&prof.slug)
-            )
+            format!("<button class=\"danger prof-del\" data-slug=\"{esc_slug}\">Delete</button>")
         };
         rows.push_str(&format!(
             "<tr>\
-               <td><strong>{}</strong>{}</td>\
-               <td><code>{}</code></td>\
-               <td class=\"muted\">{}</td>\
-               <td>{del_btn}</td>\
+               <td><strong>{esc_name}</strong>{badge}</td>\
+               <td><code>{esc_slug}</code></td>\
+               <td><span class=\"muted trunc-line\" title=\"{esc_dir}\">{esc_dir}</span></td>\
+               <td><div class=\"row\" style=\"margin:0\">{open_btn} {del_btn}</div></td>\
              </tr>",
-            html_escape(&prof.name),
-            badge,
-            html_escape(&prof.slug),
-            html_escape(&prof.directory),
         ));
     }
 
     let body = format!(
         "<section class=\"card\">\
-           <h1>Isolated Browser Profiles</h1>\
-           <p class=\"muted\">Each profile owns an isolated Chromium request context, cookies, cache, site permissions, and SQLite data scope.</p>\
+           <div class=\"row\">\
+             <h1 style=\"margin:0;flex:1\">Browser Profiles &amp; Google Account Sign-In</h1>\
+             <a class=\"btn primary\" href=\"https://accounts.google.com/\">Sign in to Google</a>\
+           </div>\
+           <p class=\"muted\">Each profile owns an isolated Chromium cookie jar, persistent Google / YouTube / Gmail login session, cache, extensions, site permissions, and SQLite scope.</p>\
            <form id=\"prof-create-form\" class=\"row\">\
-             <input id=\"prof-slug\" type=\"text\" placeholder=\"slug (e.g. work)\" required aria-label=\"Profile slug\">\
+             <input id=\"prof-slug\" type=\"text\" placeholder=\"slug (e.g. work, kuliah)\" required aria-label=\"Profile slug\">\
              <input id=\"prof-name\" type=\"text\" placeholder=\"Display Name (e.g. Work Profile)\" required aria-label=\"Profile display name\">\
              <button type=\"submit\" class=\"primary\">Create Profile</button>\
            </form>\
@@ -523,7 +526,7 @@ pub fn render_profiles_page(
          </section>\
          <section class=\"card\">\
            <table class=\"list\">\
-             <thead><tr><th>Name</th><th>Slug</th><th>Isolated Directory</th><th>Action</th></tr></thead>\
+             <thead><tr><th class=\"col-med\">Name</th><th class=\"col-act\">Slug</th><th>Isolated Directory</th><th class=\"col-wide-act\">Actions</th></tr></thead>\
              <tbody>{rows}</tbody>\
            </table>\
          </section>"
@@ -546,6 +549,16 @@ pub fn render_profiles_page(
           }
         });
       }
+      document.querySelectorAll(".prof-open").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const errEl = document.getElementById("prof-err");
+          try {
+            await window.__banyuxPost("profiles/launch", { slug: btn.dataset.slug });
+          } catch (err) {
+            if (errEl) { errEl.textContent = err.message; }
+          }
+        });
+      });
       document.querySelectorAll(".prof-del").forEach((btn) => {
         btn.addEventListener("click", async () => {
           await window.__banyuxPost("profiles/delete", { slug: btn.dataset.slug });
@@ -771,16 +784,20 @@ pub fn render_downloads_page(
             }
         }
 
+        let esc_file = html_escape(&dl.filename);
+        let esc_url = html_escape(&dl.url);
+        let esc_dest = html_escape(&dl.destination);
         rows.push_str(&format!(
             "<tr>\
-               <td><strong>{}</strong><div class=\"muted\">Source: {}</div><div class=\"muted\">Path: {}</div></td>\
+               <td>\
+                 <strong class=\"trunc-line\" title=\"{esc_file}\">{esc_file}</strong>\
+                 <div class=\"muted trunc-line\" title=\"{esc_url}\">Source: {esc_url}</div>\
+                 <div class=\"muted trunc-line\" title=\"{esc_dest}\">Path: {esc_dest}</div>\
+               </td>\
                <td><code>{}</code><div class=\"muted\">{} / {} B</div></td>\
                <td>{sha_html}</td>\
                <td>{actions}</td>\
              </tr>",
-            html_escape(&dl.filename),
-            html_escape(&dl.url),
-            html_escape(&dl.destination),
             dl.state.as_str(),
             dl.received_bytes,
             dl.total_bytes,
@@ -798,7 +815,7 @@ pub fn render_downloads_page(
            <h1>Downloads</h1>\
            <p id=\"dl-msg\" class=\"muted\"></p>\
            <table class=\"list\">\
-             <thead><tr><th>File &amp; Source</th><th>Progress</th><th>SHA-256 Checksum</th><th>Actions</th></tr></thead>\
+             <thead><tr><th>File &amp; Source</th><th class=\"col-med\">Progress</th><th class=\"col-med\">SHA-256 Checksum</th><th class=\"col-wide-act\">Actions</th></tr></thead>\
              <tbody>{rows}</tbody>\
            </table>\
          </section>"
@@ -1269,6 +1286,56 @@ pub fn render_diagnostics_page(
     render_shell_document(
         "diagnostics",
         "Diagnostics",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        "",
+    )
+}
+
+pub fn render_about_page(
+    cfg: &AppConfig,
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let brand_svg = "<svg class=\"ff-brand-mark\" style=\"width:56px;height:56px\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\
+      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"16\" fill=\"#0E1A2F\" stroke=\"#0EA5E9\" stroke-width=\"3\"/>\
+      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#38BDF8\" stroke-width=\"3.2\"/>\
+      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+    </svg>";
+
+    let body = format!(
+        "<section class=\"card\">\
+           <div class=\"row\" style=\"gap:16px;margin-bottom:16px\">\
+             {brand_svg}\
+             <div>\
+               <h1 style=\"margin:0\">BANYUX Browser</h1>\
+               <div class=\"muted\">Version <code>0.1.0</code> | Application ID <code>org.banyux.Browser</code></div>\
+             </div>\
+           </div>\
+           <p>BANYUX Browser adalah peramban desktop modern berbasis Chromium dan Rust yang dirancang khusus untuk ekosistem <strong>BANYUX OS</strong> serta distribusi Linux modern.</p>\
+           <ul class=\"clean-list\">\
+             <li><span><strong>Application Shell &amp; Core</strong></span><span>Rust (Native CEF Views + SQLite WAL)</span></li>\
+             <li><span><strong>Web Rendering Engine</strong></span><span>Chromium <code>158.0.8127.108</code> (CEF <code>158.0.7</code> Chrome Runtime)</span></li>\
+             <li><span><strong>Security Architecture</strong></span><span>Linux Seccomp-BPF Sandbox + Full Site Isolation</span></li>\
+             <li><span><strong>Extension Support</strong></span><span>Chromium Manifest V3 Extensions</span></li>\
+             <li><span><strong>Default Search Engine</strong></span><span>{}</span></li>\
+             <li><span><strong>License</strong></span><span>GPL-3.0-or-later (Original Code) + Chromium/CEF Third-Party Licenses</span></li>\
+           </ul>\
+           <div class=\"row\" style=\"margin-top:18px;margin-bottom:0\">\
+             <a class=\"btn primary\" href=\"banyux://diagnostics\">Lihat Diagnostik RAM &amp; Sandbox</a>\
+             <a class=\"btn\" href=\"banyux://settings\">Pengaturan Browser</a>\
+             <a class=\"btn\" href=\"banyux://profiles\">Kelola Profil</a>\
+           </div>\
+         </section>",
+        html_escape(cfg.default_search_engine.display_name()),
+    );
+
+    render_shell_document(
+        "about",
+        "About BANYUX Browser",
         cfg,
         nonce,
         token_opt,

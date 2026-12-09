@@ -22,6 +22,21 @@ pub enum IconGlyph {
     StarFilled,
     Fullscreen,
     AppMenu,
+    UserProfile,
+    LoginKey,
+    NewWindow,
+    PrivateMask,
+    ReopenTab,
+    HistoryClock,
+    DownloadArrow,
+    ExtensionPuzzle,
+    DiagnosticsPulse,
+    SettingsSliders,
+    ZoomIn,
+    ZoomOut,
+    Printer,
+    CodeBrackets,
+    InfoCircle,
 }
 
 #[inline]
@@ -215,6 +230,124 @@ fn glyph_sd_32(glyph: IconGlyph, x: f32, y: f32) -> f32 {
             let mid = sd_segment(x, y, 9.5, 16.0, 22.5, 16.0);
             let bot = sd_segment(x, y, 9.5, 20.8, 22.5, 20.8);
             top.min(mid).min(bot) - 1.05
+        }
+        IconGlyph::UserProfile => {
+            let dx_h = x - 16.0;
+            let dy_h = y - 11.8;
+            let head = ((dx_h * dx_h + dy_h * dy_h).sqrt() - 3.6).abs() - stroke;
+            let dx_s = x - 16.0;
+            let dy_s = y - 24.4;
+            let r_s = (dx_s * dx_s + dy_s * dy_s).sqrt();
+            let shoulders = if (17.0..=23.2).contains(&y) {
+                (r_s - 6.8).abs() - stroke
+            } else {
+                99.0
+            };
+            head.min(shoulders)
+        }
+        IconGlyph::LoginKey => {
+            let dx = x - 11.8;
+            let dy = y - 16.0;
+            let ring = ((dx * dx + dy * dy).sqrt() - 3.6).abs() - stroke;
+            let shaft = sd_segment(x, y, 15.4, 16.0, 23.4, 16.0) - stroke;
+            let tooth1 = sd_segment(x, y, 19.8, 16.0, 19.8, 19.4) - stroke;
+            let tooth2 = sd_segment(x, y, 22.8, 16.0, 22.8, 19.8) - stroke;
+            ring.min(shaft).min(tooth1).min(tooth2)
+        }
+        IconGlyph::NewWindow => {
+            let frame = sd_round_box(x, y, 16.0, 16.0, 7.2, 6.2, 1.8).abs() - 0.95;
+            let bar = sd_segment(x, y, 9.2, 13.2, 22.8, 13.2) - 0.9;
+            frame.min(bar)
+        }
+        IconGlyph::PrivateMask => {
+            let brim = sd_segment(x, y, 7.5, 13.2, 24.5, 13.2) - stroke;
+            let crown = sd_round_box(x, y, 16.0, 10.6, 4.4, 2.2, 1.0).abs() - 0.9;
+            let l_lens = (((x - 11.8).powi(2) + (y - 18.2).powi(2)).sqrt() - 3.1).abs() - 0.95;
+            let r_lens = (((x - 20.2).powi(2) + (y - 18.2).powi(2)).sqrt() - 3.1).abs() - 0.95;
+            let bridge = sd_segment(x, y, 14.9, 18.0, 17.1, 18.0) - 0.9;
+            brim.min(crown).min(l_lens).min(r_lens).min(bridge)
+        }
+        IconGlyph::ReopenTab => {
+            let top = sd_segment(x, y, 10.2, 13.0, 18.5, 13.0) - stroke;
+            let bot = sd_segment(x, y, 13.0, 21.0, 18.5, 21.0) - stroke;
+            let dx = x - 18.5;
+            let dy = y - 17.0;
+            let curve = if x >= 18.2 {
+                (((dx * dx + dy * dy).sqrt()) - 4.0).abs() - stroke
+            } else {
+                99.0
+            };
+            let head_a = sd_segment(x, y, 10.2, 13.0, 13.8, 9.6) - stroke;
+            let head_b = sd_segment(x, y, 10.2, 13.0, 13.8, 16.4) - stroke;
+            top.min(bot).min(curve).min(head_a).min(head_b)
+        }
+        IconGlyph::HistoryClock => {
+            let ring = (((x - 16.0).powi(2) + (y - 16.0).powi(2)).sqrt() - 7.2).abs() - stroke;
+            let h1 = sd_segment(x, y, 16.0, 11.6, 16.0, 16.0) - stroke;
+            let h2 = sd_segment(x, y, 16.0, 16.0, 19.6, 18.2) - stroke;
+            ring.min(h1).min(h2)
+        }
+        IconGlyph::DownloadArrow => {
+            let shaft = sd_segment(x, y, 16.0, 8.5, 16.0, 18.4) - stroke;
+            let wl = sd_segment(x, y, 11.8, 14.6, 16.0, 18.8) - stroke;
+            let wr = sd_segment(x, y, 20.2, 14.6, 16.0, 18.8) - stroke;
+            let tray = sd_segment(x, y, 9.5, 22.4, 22.5, 22.4) - stroke;
+            shaft.min(wl).min(wr).min(tray)
+        }
+        IconGlyph::ExtensionPuzzle => {
+            let body = sd_round_box(x, y, 15.2, 16.8, 5.4, 5.4, 1.5).abs() - 0.95;
+            let top_tab = (((x - 15.2).powi(2) + (y - 9.8).powi(2)).sqrt() - 2.0).abs() - 0.9;
+            let right_tab = (((x - 22.2).powi(2) + (y - 16.8).powi(2)).sqrt() - 2.0).abs() - 0.9;
+            body.min(top_tab).min(right_tab)
+        }
+        IconGlyph::DiagnosticsPulse => {
+            let s1 = sd_segment(x, y, 7.6, 16.0, 11.6, 16.0);
+            let s2 = sd_segment(x, y, 11.6, 16.0, 14.0, 10.0);
+            let s3 = sd_segment(x, y, 14.0, 10.0, 17.8, 22.0);
+            let s4 = sd_segment(x, y, 17.8, 22.0, 20.4, 16.0);
+            let s5 = sd_segment(x, y, 20.4, 16.0, 24.4, 16.0);
+            s1.min(s2).min(s3).min(s4).min(s5) - stroke
+        }
+        IconGlyph::SettingsSliders => {
+            let t1 = sd_segment(x, y, 8.8, 11.0, 23.2, 11.0) - 0.9;
+            let t2 = sd_segment(x, y, 8.8, 16.0, 23.2, 16.0) - 0.9;
+            let t3 = sd_segment(x, y, 8.8, 21.0, 23.2, 21.0) - 0.9;
+            let k1 = ((x - 13.0).powi(2) + (y - 11.0).powi(2)).sqrt() - 2.1;
+            let k2 = ((x - 19.2).powi(2) + (y - 16.0).powi(2)).sqrt() - 2.1;
+            let k3 = ((x - 14.4).powi(2) + (y - 21.0).powi(2)).sqrt() - 2.1;
+            t1.min(t2).min(t3).min(k1).min(k2).min(k3)
+        }
+        IconGlyph::ZoomIn => {
+            let lens = (((x - 14.4).powi(2) + (y - 14.4).powi(2)).sqrt() - 5.4).abs() - 0.95;
+            let handle = sd_segment(x, y, 18.4, 18.4, 22.8, 22.8) - stroke;
+            let h = sd_segment(x, y, 12.1, 14.4, 16.7, 14.4) - 0.9;
+            let v = sd_segment(x, y, 14.4, 12.1, 14.4, 16.7) - 0.9;
+            lens.min(handle).min(h).min(v)
+        }
+        IconGlyph::ZoomOut => {
+            let lens = (((x - 14.4).powi(2) + (y - 14.4).powi(2)).sqrt() - 5.4).abs() - 0.95;
+            let handle = sd_segment(x, y, 18.4, 18.4, 22.8, 22.8) - stroke;
+            let h = sd_segment(x, y, 12.1, 14.4, 16.7, 14.4) - 0.9;
+            lens.min(handle).min(h)
+        }
+        IconGlyph::Printer => {
+            let body = sd_round_box(x, y, 16.0, 16.2, 7.2, 3.4, 1.4).abs() - 0.95;
+            let top_sheet = sd_round_box(x, y, 16.0, 10.6, 4.4, 2.0, 0.6).abs() - 0.85;
+            let bot_sheet = sd_round_box(x, y, 16.0, 21.2, 4.4, 2.2, 0.6).abs() - 0.85;
+            body.min(top_sheet).min(bot_sheet)
+        }
+        IconGlyph::CodeBrackets => {
+            let l1 = sd_segment(x, y, 13.4, 11.2, 8.8, 16.0);
+            let l2 = sd_segment(x, y, 8.8, 16.0, 13.4, 20.8);
+            let r1 = sd_segment(x, y, 18.6, 11.2, 23.2, 16.0);
+            let r2 = sd_segment(x, y, 23.2, 16.0, 18.6, 20.8);
+            l1.min(l2).min(r1).min(r2) - stroke
+        }
+        IconGlyph::InfoCircle => {
+            let ring = (((x - 16.0).powi(2) + (y - 16.0).powi(2)).sqrt() - 7.4).abs() - stroke;
+            let stem = sd_segment(x, y, 16.0, 15.2, 16.0, 20.2) - 1.1;
+            let dot = ((x - 16.0).powi(2) + (y - 11.8).powi(2)).sqrt() - 1.25;
+            ring.min(stem).min(dot)
         }
     }
 }

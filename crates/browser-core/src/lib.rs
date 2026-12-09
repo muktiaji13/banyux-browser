@@ -29,6 +29,7 @@ use browser_storage::StorageWorker;
 use std::sync::{Arc, RwLock};
 
 pub type ConfigUpdateHook = Arc<dyn Fn(&AppConfig) + Send + Sync + 'static>;
+pub type LaunchProfileWindowHook = Arc<dyn Fn(i64) -> bool + Send + Sync + 'static>;
 
 #[derive(Clone)]
 pub struct BrowserCore {
@@ -36,6 +37,7 @@ pub struct BrowserCore {
     pub config_store: ConfigStore,
     config_cache: Arc<RwLock<AppConfig>>,
     on_config_updated: Arc<RwLock<Option<ConfigUpdateHook>>>,
+    on_launch_profile_window: Arc<RwLock<Option<LaunchProfileWindowHook>>>,
     pub storage: StorageWorker,
     pub profiles: ProfileService,
     pub private_sessions: PrivateSessionManager,
@@ -78,6 +80,7 @@ impl BrowserCore {
             config_store,
             config_cache: Arc::new(RwLock::new(cfg)),
             on_config_updated: Arc::new(RwLock::new(None)),
+            on_launch_profile_window: Arc::new(RwLock::new(None)),
             storage,
             profiles,
             private_sessions,
@@ -98,6 +101,23 @@ impl BrowserCore {
             .write()
             .unwrap_or_else(|e| e.into_inner());
         *guard = Some(hook);
+    }
+
+    pub fn set_on_launch_profile_window_hook(&self, hook: LaunchProfileWindowHook) {
+        let mut guard = self
+            .on_launch_profile_window
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(hook);
+    }
+
+    pub fn launch_profile_window(&self, profile_id: i64) -> bool {
+        let hook_opt = self
+            .on_launch_profile_window
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        hook_opt.map(|h| h(profile_id)).unwrap_or(false)
     }
 
     pub fn config(&self) -> AppConfig {

@@ -39,7 +39,7 @@ struct SharedPocState {
     browsers: Vec<Browser>,
     chrome_runtime_active: bool,
     page_rendered: bool,
-    probe_sent: bool,
+    reload_attempts: u8,
     finished: bool,
     js_eval_result: String,
     mv3_content_script_active: bool,
@@ -83,6 +83,7 @@ fn spawn_local_test_http_server(
         while !stop_worker.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
                     let mut req_buf = [0u8; 2048];
                     let _ = stream.read(&mut req_buf);
@@ -309,41 +310,52 @@ wrap_load_handler! {
             if f.is_main() == 0 || http_status_code != 200 {
                 return;
             }
-            let should_inject = {
+            let (should_inject, can_reload) = {
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.page_rendered = true;
-                if guard.probe_sent {
-                    false
+                if guard.finished {
+                    (false, false)
                 } else {
-                    guard.probe_sent = true;
-                    true
+                    let allow_reload = guard.reload_attempts < 3;
+                    guard.reload_attempts = guard.reload_attempts.saturating_add(1);
+                    (true, allow_reload)
                 }
             };
             if !should_inject {
                 return;
             }
 
-            let probe_js = CefString::from(concat!(
-                "(function(){\n",
-                "  let ticks = 0;\n",
-                "  const timer = setInterval(function(){\n",
-                "    ticks += 1;\n",
-                "    const root = document.documentElement;\n",
-                "    const content = root.getAttribute('data-banyux-mv3-content') || '';\n",
-                "    const sw = root.getAttribute('data-banyux-mv3-sw') || '';\n",
-                "    const apis = root.getAttribute('data-banyux-mv3-apis') || '{}';\n",
-                "    if (sw === 'active' || ticks >= 75) {\n",
-                "      clearInterval(timer);\n",
-                "      console.log('BANYUX_POC_PAYLOAD:' + JSON.stringify({\n",
-                "        eval: 'BANYUX_STAGE0_OK',\n",
-                "        content: content,\n",
-                "        sw: sw,\n",
-                "        apis: apis\n",
-                "      }));\n",
-                "    }\n",
-                "  }, 40);\n",
-                "})();"
-            ));
+            let probe_code = format!(
+                concat!(
+                    "(function(){{\n",
+                    "  const allowReload = {};\n",
+                    "  let ticks = 0;\n",
+                    "  const timer = setInterval(function(){{\n",
+                    "    ticks += 1;\n",
+                    "    const root = document.documentElement;\n",
+                    "    const content = root.getAttribute('data-banyux-mv3-content') || '';\n",
+                    "    const sw = root.getAttribute('data-banyux-mv3-sw') || '';\n",
+                    "    const apis = root.getAttribute('data-banyux-mv3-apis') || '{{}}';\n",
+                    "    if (allowReload && ticks === 18 && !content) {{\n",
+                    "      clearInterval(timer);\n",
+                    "      window.location.reload();\n",
+                    "      return;\n",
+                    "    }}\n",
+                    "    if ((content === 'active' && sw === 'active') || ticks >= 75) {{\n",
+                    "      clearInterval(timer);\n",
+                    "      console.log('BANYUX_POC_PAYLOAD:' + JSON.stringify({{\n",
+                    "        eval: 'BANYUX_STAGE0_OK',\n",
+                    "        content: content,\n",
+                    "        sw: sw,\n",
+                    "        apis: apis\n",
+                    "      }}));\n",
+                    "    }}\n",
+                    "  }}, 40);\n",
+                    "}})();"
+                ),
+                if can_reload { "true" } else { "false" }
+            );
+            let probe_js = CefString::from(probe_code.as_str());
             let script_url = CefString::from("banyux://stage0-probe.js");
             f.execute_java_script(Some(&probe_js), Some(&script_url), 1);
         }

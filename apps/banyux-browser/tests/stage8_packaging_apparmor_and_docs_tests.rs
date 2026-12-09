@@ -326,7 +326,7 @@ fn collect_repo_text_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if matches!(name, ".git" | "target") {
+        if matches!(name, ".git" | "target" | "firefox") || name.starts_with("firefox-") {
             continue;
         }
         if path.is_dir() {

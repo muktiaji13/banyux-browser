@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
-use crate::client_handlers::BanyuxClient;
+use crate::client_handlers::BanyuxDefaultRedirectClient;
 use crate::sandbox_audit::inspect_process_tree_sandboxes;
 use crate::scheme_handler::BANYUX_SCHEME_OPTIONS;
 use crate::window_manager::{handle_relaunch_command_line, spawn_chrome_window, EngineContext};
@@ -68,6 +68,7 @@ wrap_browser_process_handler! {
         launch_profile_id: i64,
         launch_private: bool,
         launch_url: String,
+        startup_dedup_url: Arc<Mutex<Option<String>>>,
         startup_hook: Option<StartupUiHook>,
     }
 
@@ -99,15 +100,11 @@ wrap_browser_process_handler! {
 
         fn default_client(&self) -> Option<Client> {
             let profile_id = self.engine.resolve_configured_default_profile_id();
-            let hp = self.engine.core.config().homepage;
-            let win_session = self.engine.core.tabs.open_window(profile_id, false, &hp);
-            let tab_id = win_session.tabs.first().map(|t| t.tab_id).unwrap_or(1);
-            Some(BanyuxClient::new(
+            Some(BanyuxDefaultRedirectClient::new(
                 self.engine.clone(),
-                win_session.window_id,
-                tab_id,
                 profile_id,
-                false,
+                Arc::new(AtomicBool::new(false)),
+                self.startup_dedup_url.clone(),
             ))
         }
     }
@@ -200,6 +197,7 @@ wrap_app! {
                 self.launch_profile_id,
                 self.launch_private,
                 self.launch_url.clone(),
+                Arc::new(Mutex::new(Some(self.launch_url.clone()))),
                 self.startup_hook.clone(),
             ))
         }
@@ -354,7 +352,34 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
     );
 
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    let argv_cstrings = build_cef_argv_cstrings(std::env::args());
+    let peer_alive = is_singleton_lock_held_by_live_peer(&core.paths.profiles_root_dir);
+    let raw_args: Vec<String> = std::env::args().collect();
+    let argv_cstrings = if peer_alive {
+        build_cef_argv_cstrings(raw_args)
+    } else {
+        let mut primary_args = Vec::with_capacity(raw_args.len());
+        let mut i = 0usize;
+        while i < raw_args.len() {
+            let cur = &raw_args[i];
+            if i == 0 {
+                primary_args.push(cur.clone());
+                i += 1;
+            } else if matches!(
+                cur.as_str(),
+                "--profile" | "--open-page" | "--load-extension"
+            ) && i + 1 < raw_args.len()
+            {
+                primary_args.push(format!("{cur}={}", raw_args[i + 1]));
+                i += 2;
+            } else if cur.starts_with('-') {
+                primary_args.push(cur.clone());
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        build_cef_argv_cstrings(primary_args)
+    };
     let mut argv_ptrs: Vec<*mut c_char> = argv_cstrings
         .iter()
         .map(|cs| cs.as_ptr() as *mut c_char)
@@ -367,6 +392,7 @@ pub fn run_browser_app(paths: BrowserPaths, opts: LaunchOptions) -> Result<(), B
     let locales_dir = cef_dir.join("locales");
     let settings = Settings {
         no_sandbox: 0,
+        persist_session_cookies: 1,
         browser_subprocess_path: CefString::from(helper_bin.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(core.paths.profiles_root_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(launch_profile.directory.as_str()),
@@ -690,6 +716,7 @@ pub fn run_stage6_headless_e2e_verification(
     let locales_dir = cef_dir.join("locales");
     let settings = Settings {
         no_sandbox: 0,
+        persist_session_cookies: 1,
         browser_subprocess_path: CefString::from(helper_bin.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(core.paths.profiles_root_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(default_profile.directory.as_str()),
@@ -1044,6 +1071,7 @@ pub fn run_stage7_headless_benchmarks(
     let locales_dir = cef_dir.join("locales");
     let settings = Settings {
         no_sandbox: 0,
+        persist_session_cookies: 1,
         browser_subprocess_path: CefString::from(helper_bin.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(core.paths.profiles_root_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(default_profile.directory.as_str()),

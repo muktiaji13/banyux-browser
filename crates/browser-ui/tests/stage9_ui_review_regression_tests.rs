@@ -246,17 +246,21 @@ fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
         "WebUI must use same-origin fetch(\"/api/...\") to avoid Blink cross-origin Failed to fetch"
     );
     assert!(
+        css_lower.contains("table-layout: fixed") && css_lower.contains(".trunc-line"),
+        "BANYUX_BASE_CSS must enforce fixed table layout and single-line ellipsis truncation"
+    );
+    assert!(
         html.contains("class=\"ff-home\"")
             && html.contains("class=\"ff-search-bar\"")
             && html.contains("class=\"ff-shortcuts\"")
-            && html.contains("Search with DuckDuckGo or enter address")
+            && html.contains("Search with Google or enter address")
             && !html.contains("Quick Access"),
-        "banyux://newtab must render clean Firefox Home layout without bulky card wrappers"
+        "banyux://newtab must render clean Firefox Home layout with Google default search"
     );
     for speed_dial_url in [
         "https://www.youtube.com",
+        "https://www.google.com",
         "https://github.com",
-        "https://duckduckgo.com",
         "https://www.wikipedia.org",
     ] {
         assert!(
@@ -264,6 +268,25 @@ fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
             "banyux://newtab must render Speed-Dial quick link {speed_dial_url}"
         );
     }
+
+    let about_resp = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://about".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: None,
+        referrer: None,
+        x_banyux_token: None,
+        body: Vec::new(),
+    });
+    assert_eq!(about_resp.status_code, 200);
+    let about_html = String::from_utf8_lossy(&about_resp.body);
+    assert!(
+        about_html.contains("org.banyux.Browser")
+            && about_html.contains("GPL-3.0-or-later")
+            && about_html.contains("banyux://diagnostics"),
+        "banyux://about must render dedicated About BANYUX Browser page"
+    );
 
     // Same-origin POST `banyux://newtab/api/omnibox/resolve` for `youtube.com` must succeed (200 OK)
     let resolve_ok = router.handle(UiRequest {

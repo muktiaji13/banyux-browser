@@ -127,10 +127,7 @@ fn config_store_rejects_symlinks_and_self_heals_corrupt_toml() {
     let store = ConfigStore::new(cfg_path.clone());
 
     let initial = store.load_or_init().expect("init default config");
-    assert_eq!(
-        initial.default_search_engine,
-        SearchEnginePreset::Duckduckgo
-    );
+    assert_eq!(initial.default_search_engine, SearchEnginePreset::Google);
     assert!(initial.https_first);
     assert!(initial.adblock_enabled);
 
@@ -195,7 +192,7 @@ fn omnibox_distinguishes_urls_from_searches_and_rewrites_generated_omnibox_queri
             assert_eq!(query, "rust cef tutorial");
             assert_eq!(
                 target_url,
-                "https://duckduckgo.com/?q=rust%20cef%20tutorial"
+                "https://www.google.com/search?q=rust%20cef%20tutorial"
             );
         }
         other => panic!("Expected SearchQuery, got {other:?}"),
@@ -205,7 +202,8 @@ fn omnibox_distinguishes_urls_from_searches_and_rewrites_generated_omnibox_queri
     assert!(validate_search_template("https://missing-placeholder.example/search").is_err());
     assert!(validate_search_template("https://search.brave.com/search?q={searchTerms}").is_ok());
 
-    // Chromium omnibox generated Google search rewrite -> DuckDuckGo when default != Google
+    // Chromium omnibox generated Google search rewrite -> DuckDuckGo when default == DuckDuckGo
+    cfg.default_search_engine = SearchEnginePreset::Duckduckgo;
     let google_generated = "https://www.google.com/search?q=banyux+os+linux&ie=UTF-8";
     assert_eq!(
         rewrite_chromium_omnibox_search(google_generated, true, &cfg),

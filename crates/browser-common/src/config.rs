@@ -161,7 +161,7 @@ impl Default for AppConfig {
         Self {
             homepage: "banyux://newtab".to_string(),
             default_profile: "default".to_string(),
-            default_search_engine: SearchEnginePreset::Duckduckgo,
+            default_search_engine: SearchEnginePreset::Google,
             custom_search_engine: None,
             https_first: true,
             theme: ThemeMode::System,
@@ -217,7 +217,7 @@ impl AppConfig {
                 .as_ref()
                 .filter(|c| validate_search_template(&c.url_template).is_ok())
                 .map(|c| c.url_template.as_str())
-                .unwrap_or("https://duckduckgo.com/?q={searchTerms}"),
+                .unwrap_or("https://www.google.com/search?q={searchTerms}"),
         }
     }
 

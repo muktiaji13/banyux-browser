@@ -489,14 +489,38 @@ wrap_task! {
                     if diag_loaded {
                         let init_win_id = s.initial_default_window_id;
                         if let Some(shell) = self.engine.lookup_shell(init_win_id) {
-                            // Real X11/Views mouse click on first tab pill button (`child_idx = 0`),
-                            // reproducing the exact user coredump at `CefButtonView::ButtonPressed` (`button_view.h:79`)!
+                            // Open dedicated `banyux://about` page and toggle both vector-icon flyout menus!
+                            shell.execute_shell_command(
+                                browser_engine::custom_shell::CMD_OPEN_ABOUT,
+                            );
+                            shell.execute_shell_command(
+                                browser_engine::custom_shell::CMD_TOGGLE_APP_MENU,
+                            );
+                            shell.execute_shell_command(
+                                browser_engine::custom_shell::CMD_TOGGLE_PROFILE_MENU,
+                            );
+                            shell.execute_shell_command(
+                                browser_engine::custom_shell::CMD_TOGGLE_PROFILE_MENU,
+                            );
+                        }
+                        s.phase = 8;
+                    }
+                }
+                8 => {
+                    let about_loaded = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:status=200:banyux://about")
+                    });
+                    if about_loaded {
+                        let init_win_id = s.initial_default_window_id;
+                        if let Some(shell) = self.engine.lookup_shell(init_win_id) {
+                            // Real X11/Views mouse click on first tab pill button (`child_idx = 0`)
+                            // switches back to Tab 0 without killing or reloading other tabs!
                             let _ = shell.simulate_tab_strip_child_click(0);
                             // Also trigger fullscreen toggle (`CMD_TOGGLE_FULLSCREEN = 27045`) on and off!
                             shell.execute_shell_command(27045);
                             shell.execute_shell_command(27045);
                         }
-                        s.phase = 8;
+                        s.phase = 9;
                         let mut close_all = S9CloseAllTask::new(self.engine.clone());
                         let _ = post_delayed_task(ThreadId::UI, Some(&mut close_all), 120);
                         return;
@@ -922,6 +946,16 @@ fn main() {
         events.iter().any(|e| e == "FULLSCREEN_TRANSITION:fullscreen=1")
             && events.iter().any(|e| e == "FULLSCREEN_TRANSITION:fullscreen=0"),
         "Live UX Fix #5c failed: F11 fullscreen toggle did not enter and exit fullscreen cleanly! Events: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.starts_with("LOAD_END:priv=false:status=200:banyux://about")),
+        "Live UX Fix #6a failed: banyux://about page did not load cleanly! Events: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e == "POPUP_MENU_TOGGLED"),
+        "Live UX Fix #6b failed: vector-icon flyout menu did not toggle cleanly! Events: {events:?}"
     );
 
     core.shutdown();

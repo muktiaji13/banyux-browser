@@ -12,7 +12,7 @@ use browser_core::permissions::SitePermissionRecord;
 use browser_core::profiles::ProfileRecord;
 use browser_core::resource::ProcessTreeSnapshot;
 
-const BANYUX_FAVICON_DATA_URI: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%230B1220' stroke='%230EA5E9' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2338BDF8' stroke-width='4'/%3E%3Cellipse cx='32' cy='32' rx='9' ry='18' fill='none' stroke='%237DD3FC' stroke-width='3'/%3E%3Cline x1='14' y1='32' x2='50' y2='32' stroke='%237DD3FC' stroke-width='3'/%3E%3C/svg%3E";
+const BANYUX_FAVICON_DATA_URI: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23141822' stroke='%232563EB' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%233B82F6' stroke-width='4'/%3E%3Cellipse cx='32' cy='32' rx='9' ry='18' fill='none' stroke='%2393C5FD' stroke-width='3'/%3E%3Cline x1='14' y1='32' x2='50' y2='32' stroke='%2393C5FD' stroke-width='3'/%3E%3C/svg%3E";
 
 pub fn html_escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 8);
@@ -112,7 +112,7 @@ pub fn render_newtab_page(
     token_opt: Option<&CapabilityToken>,
 ) -> String {
     let private_banner = if is_private {
-        "<div class=\"notice private\" role=\"status\" style=\"max-width:620px;margin:0 auto 24px;text-align:left\">\
+        "<div class=\"notice private\" role=\"status\">\
            <strong>Private Browsing Session</strong> - Local browsing history, cookies, site storage, and cache \
            are isolated in RAM and cleared once all private windows for this profile close. \
            Private browsing does not make you anonymous to websites you visit, your network administrator, or your ISP.\
@@ -245,32 +245,50 @@ pub fn render_newtab_page(
     };
 
     let brand_svg = "<svg class=\"ff-brand-mark\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\
-      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"16\" fill=\"#0E1A2F\" stroke=\"#0EA5E9\" stroke-width=\"3\"/>\
-      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#38BDF8\" stroke-width=\"3.2\"/>\
-      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
-      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"15\" fill=\"#182030\" stroke=\"#2563EB\" stroke-width=\"3\"/>\
+      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#3B82F6\" stroke-width=\"3\"/>\
+      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#93C5FD\" stroke-width=\"2.2\"/>\
+      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#93C5FD\" stroke-width=\"2.2\"/>\
     </svg>";
 
     let search_svg = "<svg class=\"ff-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><line x1=\"20\" y1=\"20\" x2=\"16.2\" y2=\"16.2\"/></svg>";
-    let arrow_svg = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"/><polyline points=\"13 6 19 12 13 18\"/></svg>";
+    let arrow_svg = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"/><polyline points=\"13 6 19 12 13 18\"/></svg>";
 
     let engine_display = cfg.default_search_engine.display_name();
+    let shield_state = if cfg.adblock_enabled {
+        "Tracker Shield: Active"
+    } else {
+        "Tracker Shield: Paused"
+    };
+    let https_state = if cfg.https_first {
+        "HTTPS-First: Enabled"
+    } else {
+        "HTTPS-First: Standard"
+    };
 
     let body = format!(
         "<div class=\"ff-home\">\
            {private_banner}\
            <div class=\"ff-brand\">\
              {brand_svg}\
-             <span class=\"ff-brand-word\">BANYUX</span>\
+             <span class=\"ff-brand-text\">\
+               <span class=\"ff-brand-word\">BANYUX</span>\
+               <span class=\"ff-brand-sub\">Browser</span>\
+             </span>\
              {mode_tag}\
            </div>\
            <form id=\"omnibox-form\" class=\"ff-search-bar\">\
-             {search_svg}\
+             <span class=\"ff-engine-pill\">{search_svg}<span>{engine}</span></span>\
              <input id=\"omnibox-q\" type=\"search\" placeholder=\"Search with {engine} or enter address\" autofocus aria-label=\"Address or search query\">\
              <button type=\"submit\" class=\"ff-search-submit\" aria-label=\"Go\">{arrow_svg}</button>\
            </form>\
-           <p id=\"omnibox-msg\" class=\"muted\" style=\"margin:10px 0 0\"></p>\
+           <p id=\"omnibox-msg\" class=\"muted omnibox-status\"></p>\
            <div class=\"ff-shortcuts\">{speed_html}</div>\
+           <div class=\"bx-status-strip\">\
+             <a class=\"bx-status-pill\" href=\"banyux://privacy\"><span class=\"bx-status-dot\" aria-hidden=\"true\"></span><span>{shield_state}</span></a>\
+             <a class=\"bx-status-pill\" href=\"banyux://settings\"><span class=\"bx-status-dot\" aria-hidden=\"true\"></span><span>{https_state}</span></a>\
+             <a class=\"bx-status-pill\" href=\"banyux://profiles\"><span class=\"bx-status-dot\" aria-hidden=\"true\"></span><span>Profiles &amp; Google Account</span></a>\
+           </div>\
            {bookmarks_sec}\
            {recent_sec}\
          </div>",
@@ -1299,19 +1317,19 @@ pub fn render_about_page(
     nonce: &str,
     token_opt: Option<&CapabilityToken>,
 ) -> String {
-    let brand_svg = "<svg class=\"ff-brand-mark\" style=\"width:56px;height:56px\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\
-      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"16\" fill=\"#0E1A2F\" stroke=\"#0EA5E9\" stroke-width=\"3\"/>\
-      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#38BDF8\" stroke-width=\"3.2\"/>\
-      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
-      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#7DD3FC\" stroke-width=\"2.4\"/>\
+    let brand_svg = "<svg class=\"ff-brand-mark brand-about-mark\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\
+      <rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"15\" fill=\"#182030\" stroke=\"#2563EB\" stroke-width=\"3\"/>\
+      <circle cx=\"32\" cy=\"32\" r=\"17\" stroke=\"#3B82F6\" stroke-width=\"3\"/>\
+      <ellipse cx=\"32\" cy=\"32\" rx=\"8.5\" ry=\"17\" stroke=\"#93C5FD\" stroke-width=\"2.2\"/>\
+      <line x1=\"15\" y1=\"32\" x2=\"49\" y2=\"32\" stroke=\"#93C5FD\" stroke-width=\"2.2\"/>\
     </svg>";
 
     let body = format!(
         "<section class=\"card\">\
-           <div class=\"row\" style=\"gap:16px;margin-bottom:16px\">\
+           <div class=\"row row-about-head\">\
              {brand_svg}\
              <div>\
-               <h1 style=\"margin:0\">BANYUX Browser</h1>\
+               <h1 class=\"flex-title\">BANYUX Browser</h1>\
                <div class=\"muted\">Version <code>0.1.0</code> | Application ID <code>org.banyux.Browser</code></div>\
              </div>\
            </div>\
@@ -1324,7 +1342,7 @@ pub fn render_about_page(
              <li><span><strong>Default Search Engine</strong></span><span>{}</span></li>\
              <li><span><strong>License</strong></span><span>GPL-3.0-or-later (Original Code) + Chromium/CEF Third-Party Licenses</span></li>\
            </ul>\
-           <div class=\"row\" style=\"margin-top:18px;margin-bottom:0\">\
+           <div class=\"row row-about-actions\">\
              <a class=\"btn primary\" href=\"banyux://diagnostics\">Lihat Diagnostik RAM &amp; Sandbox</a>\
              <a class=\"btn\" href=\"banyux://settings\">Pengaturan Browser</a>\
              <a class=\"btn\" href=\"banyux://profiles\">Kelola Profil</a>\

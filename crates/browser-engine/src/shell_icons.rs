@@ -10,6 +10,8 @@ use std::os::raw::c_int;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconGlyph {
+    BanyuxCrest,
+    Home,
     Back,
     Forward,
     Reload,
@@ -124,6 +126,34 @@ fn sd_five_star(px: f32, py: f32, cx: f32, cy: f32, r_out: f32, r_in: f32) -> f3
 fn glyph_sd_32(glyph: IconGlyph, x: f32, y: f32) -> f32 {
     let stroke = 1.05f32;
     match glyph {
+        IconGlyph::BanyuxCrest => {
+            // Architectural rounded crest with inner meridian & compass equator
+            let outer = sd_round_box(x, y, 16.0, 16.0, 8.2, 8.2, 3.0).abs() - 0.98;
+            let globe = (((x - 16.0).powi(2) + (y - 16.0).powi(2)).sqrt() - 4.9).abs() - 0.85;
+            let meridian = sd_segment(x, y, 16.0, 11.2, 16.0, 20.8) - 0.82;
+            let equator = sd_segment(x, y, 11.2, 16.0, 20.8, 16.0) - 0.82;
+            outer.min(globe).min(meridian).min(equator)
+        }
+        IconGlyph::Home => {
+            let roof_l = sd_segment(x, y, 8.6, 15.6, 16.0, 9.2) - stroke;
+            let roof_r = sd_segment(x, y, 16.0, 9.2, 23.4, 15.6) - stroke;
+            let wall_l = sd_segment(x, y, 10.8, 14.2, 10.8, 22.0) - 0.98;
+            let wall_r = sd_segment(x, y, 21.2, 14.2, 21.2, 22.0) - 0.98;
+            let floor_l = sd_segment(x, y, 10.8, 22.0, 14.2, 22.0) - 0.98;
+            let floor_r = sd_segment(x, y, 17.8, 22.0, 21.2, 22.0) - 0.98;
+            let door_l = sd_segment(x, y, 14.2, 22.0, 14.2, 17.2) - 0.88;
+            let door_r = sd_segment(x, y, 17.8, 22.0, 17.8, 17.2) - 0.88;
+            let door_t = sd_segment(x, y, 14.2, 17.2, 17.8, 17.2) - 0.88;
+            roof_l
+                .min(roof_r)
+                .min(wall_l)
+                .min(wall_r)
+                .min(floor_l)
+                .min(floor_r)
+                .min(door_l)
+                .min(door_r)
+                .min(door_t)
+        }
         IconGlyph::Back => {
             let shaft = sd_segment(x, y, 10.0, 16.0, 22.5, 16.0);
             let top = sd_segment(x, y, 10.0, 16.0, 15.8, 10.2);

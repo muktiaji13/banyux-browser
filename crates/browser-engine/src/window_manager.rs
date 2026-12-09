@@ -14,9 +14,9 @@ use cef::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-/// BANYUX OS signature sky/ocean blue (`#0EA5E9`) applied to Chromium's native frame,
+/// BANYUX Executive Cobalt Blue (`#2563EB`) applied to Chromium's native frame,
 /// tab strip, active tab highlight, toolbar buttons, and omnibox focus ring.
-pub const BANYUX_CHROME_ACCENT_ARGB: u32 = 0xFF0E_A5E9;
+pub const BANYUX_CHROME_ACCENT_ARGB: u32 = 0xFF25_63EB;
 
 #[derive(Clone)]
 pub struct BrowserBinding {

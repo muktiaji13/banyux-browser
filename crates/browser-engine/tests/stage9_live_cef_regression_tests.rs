@@ -913,10 +913,10 @@ fn main() {
         "Live UX Fix #2b failed: IDC_NEW_TAB (34014) did not open a second managed tab inside the TYPE_NORMAL Chrome window (window was stuck in TYPE_POPUP without tab strip/back button/toolbar)!"
     );
 
-    // Live UX Fix #3: Native Chrome window color scheme uses BANYUX Ocean Blue (`0xFF0EA5E9`)
+    // Live UX Fix #3: Native Chrome window color scheme uses BANYUX Executive Cobalt Blue (`0xFF2563EB`)
     assert_eq!(
-        final_st.chrome_accent_color, 0xFF0E_A5E9,
-        "Live UX Fix #3 failed: native Chrome RequestContext color scheme is 0x{:08X}, expected BANYUX Blue 0xFF0EA5E9",
+        final_st.chrome_accent_color, 0xFF25_63EB,
+        "Live UX Fix #3 failed: native Chrome RequestContext color scheme is 0x{:08X}, expected BANYUX Executive Blue 0xFF2563EB",
         final_st.chrome_accent_color
     );
 

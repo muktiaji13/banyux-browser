@@ -23,34 +23,38 @@ const BANYUX_ICON_32_PNG: &[u8] =
 const BANYUX_ICON_128_PNG: &[u8] =
     include_bytes!("../../../resources/icons/hicolor/128x128/apps/org.banyux.Browser.png");
 
-// Firefox Proton structure infused with BANYUX Ocean Blue dark slate tokens
-const COL_TABBAR_BG: u32 = 0xFF06_0B15;
-const COL_TOOLBAR_BG: u32 = 0xFF0D_182B;
-const COL_TOOLBAR_SEP: u32 = 0xFF1C_3557;
+// Firefox Proton structure infused with BANYUX Executive Cobalt & Graphite Slate tokens
+const COL_TABBAR_BG: u32 = 0xFF13_1720;
+const COL_TOOLBAR_BG: u32 = 0xFF1B_212E;
+const COL_TOOLBAR_SEP: u32 = 0xFF2B_3447;
 
-const COL_TAB_ACTIVE_BG: u32 = 0xFF15_2845;
-const COL_TAB_PRIV_ACTIVE_BG: u32 = 0xFF1A_2A5E;
-const COL_TAB_INACTIVE_BG: u32 = 0xFF0B_1527;
-const COL_TAB_ACCENT_LINE: u32 = 0xFF38_BDF8;
-const COL_TAB_PRIV_LINE: u32 = 0xFF60_A5FA;
+const COL_TAB_ACTIVE_BG: u32 = 0xFF27_3042;
+const COL_TAB_ACTIVE_BORDER: u32 = 0xFF38_455E;
+const COL_TAB_PRIV_ACTIVE_BG: u32 = 0xFF23_2742;
+const COL_TAB_INACTIVE_BG: u32 = 0xFF13_1720;
+const COL_TAB_DIVIDER: u32 = 0xFF25_2E40;
+const COL_TAB_ACCENT_LINE: u32 = 0xFF3B_82F6;
+const COL_TAB_PRIV_LINE: u32 = 0xFF81_8CF8;
 
-const COL_CAPSULE_BG: u32 = 0xFF07_0E1C;
-const COL_CAPSULE_BORDER: u32 = 0xFF23_436E;
-const COL_CAPSULE_FOCUS: u32 = 0xFF38_BDF8;
+const COL_CAPSULE_BG: u32 = 0xFF12_161F;
+const COL_CAPSULE_BORDER: u32 = 0xFF31_3C52;
+const COL_CAPSULE_FOCUS: u32 = 0xFF3B_82F6;
 
-const COL_POPUP_BG: u32 = 0xFF0B_1425;
-const COL_POPUP_HEADER_BG: u32 = 0xFF11_213A;
-const COL_POPUP_BORDER: u32 = 0xFF23_436E;
+const COL_POPUP_BG: u32 = 0xFF1B_212E;
+const COL_POPUP_HEADER_BG: u32 = 0xFF22_2A3B;
+const COL_POPUP_BORDER: u32 = 0xFF32_3D52;
 
-const COL_ICON_NORMAL: u32 = 0xFFE2_E8F0;
+const COL_ICON_NORMAL: u32 = 0xFFCB_D5E1;
 const COL_ICON_MUTED: u32 = 0xFF94_A3B8;
 const COL_ICON_DISABLED: u32 = 0xFF47_5569;
-const COL_ICON_HOVER_FG: u32 = 0xFF38_BDF8;
-const COL_ICON_HOVER_BG: u32 = 0xFF17_2A46;
-const COL_ICON_PRESS_BG: u32 = 0xFF03_69A1;
+const COL_ICON_HOVER_FG: u32 = 0xFF60_A5FA;
+const COL_ICON_HOVER_BG: u32 = 0xFF26_2F42;
+const COL_ICON_PRESS_BG: u32 = 0xFF1D_4ED8;
 
-const COL_TEXT_BRIGHT: u32 = 0xFFF8_FAFC;
+const COL_TEXT_BRIGHT: u32 = 0xFFF1_F5F9;
 const COL_TEXT_MUTED: u32 = 0xFF94_A3B8;
+
+const TAB_STRIP_LEADING_VIEWS: c_int = 2;
 
 // Custom command IDs (>= MENU_ID_USER_FIRST = 26500)
 pub const CMD_NEW_TAB: c_int = 27001;
@@ -202,9 +206,12 @@ impl ThemedPanel {
 
 #[derive(Clone)]
 struct TabIslandViews {
+    row_panel: ThemedPanel,
+    frame_panel: ThemedPanel,
     card_panel: ThemedPanel,
     accent_bar: ThemedPanel,
     body_panel: ThemedPanel,
+    divider_bar: ThemedPanel,
     select_btn: LabelButton,
     select_fg: Arc<AtomicU32>,
     close_btn: LabelButton,
@@ -227,13 +234,16 @@ struct ShellUiWidgets {
     url_border_panel: Option<ThemedPanel>,
     url_inner_panel: Option<ThemedPanel>,
     tab_islands: Vec<TabIslandViews>,
+    crest_btn: Option<LabelButton>,
     add_tab_btn: Option<LabelButton>,
     back_btn: Option<LabelButton>,
     fwd_btn: Option<LabelButton>,
     reload_btn: Option<LabelButton>,
+    home_btn: Option<LabelButton>,
     omnibox: Option<Textfield>,
     star_btn: Option<LabelButton>,
     shield_btn: Option<LabelButton>,
+    ext_btn: Option<LabelButton>,
     profile_btn: Option<LabelButton>,
     fullscreen_btn: Option<LabelButton>,
     menu_btn: Option<LabelButton>,
@@ -804,15 +814,20 @@ impl BanyuxShellController {
                 guard.widgets.url_border_panel.clone(),
                 guard.widgets.url_inner_panel.clone(),
                 guard.widgets.omnibox.clone(),
-                guard.widgets.add_tab_btn.clone(),
-                guard.widgets.back_btn.clone(),
-                guard.widgets.fwd_btn.clone(),
-                guard.widgets.reload_btn.clone(),
-                guard.widgets.star_btn.clone(),
-                guard.widgets.shield_btn.clone(),
-                guard.widgets.profile_btn.clone(),
-                guard.widgets.fullscreen_btn.clone(),
-                guard.widgets.menu_btn.clone(),
+                [
+                    guard.widgets.crest_btn.clone(),
+                    guard.widgets.add_tab_btn.clone(),
+                    guard.widgets.back_btn.clone(),
+                    guard.widgets.fwd_btn.clone(),
+                    guard.widgets.reload_btn.clone(),
+                    guard.widgets.home_btn.clone(),
+                    guard.widgets.star_btn.clone(),
+                    guard.widgets.shield_btn.clone(),
+                    guard.widgets.ext_btn.clone(),
+                    guard.widgets.profile_btn.clone(),
+                    guard.widgets.fullscreen_btn.clone(),
+                    guard.widgets.menu_btn.clone(),
+                ],
             )
         };
         if let Some(win) = snap.0 {
@@ -843,12 +858,7 @@ impl BanyuxShellController {
             let empty_range = Range { from: 0, to: 0 };
             omni.apply_text_color(COL_TEXT_BRIGHT, Some(&empty_range));
         }
-        for btn in [
-            snap.7, snap.8, snap.9, snap.10, snap.11, snap.12, snap.13, snap.14, snap.15,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for btn in snap.7.into_iter().flatten() {
             btn.set_background_color(0x0000_0000);
         }
         self.sync_tab_strip_and_toolbar(false);
@@ -1330,6 +1340,29 @@ impl BanyuxShellController {
     }
 
     fn build_tab_island(&self, shell_arc: &Arc<Self>, slot_idx: usize) -> Option<TabIslandViews> {
+        let row_panel = ThemedPanel::create(COL_TABBAR_BG, 0)?;
+        let row_layout = BoxLayoutSettings {
+            horizontal: 1,
+            between_child_spacing: 3,
+            cross_axis_alignment: AxisAlignment::CENTER,
+            ..Default::default()
+        };
+        let _ = row_panel.panel.set_to_box_layout(Some(&row_layout));
+
+        let frame_panel = ThemedPanel::create(COL_TABBAR_BG, 0)?;
+        let frame_layout = BoxLayoutSettings {
+            horizontal: 0,
+            inside_border_insets: Insets {
+                top: 1,
+                left: 1,
+                bottom: 1,
+                right: 1,
+            },
+            cross_axis_alignment: AxisAlignment::STRETCH,
+            ..Default::default()
+        };
+        let _ = frame_panel.panel.set_to_box_layout(Some(&frame_layout));
+
         let card_panel = ThemedPanel::create(COL_TAB_INACTIVE_BG, 0)?;
         let card_layout = BoxLayoutSettings {
             horizontal: 0,
@@ -1348,11 +1381,11 @@ impl BanyuxShellController {
             horizontal: 1,
             inside_border_insets: Insets {
                 top: 2,
-                left: 8,
+                left: 9,
                 bottom: 3,
-                right: 5,
+                right: 6,
             },
-            between_child_spacing: 2,
+            between_child_spacing: 3,
             cross_axis_alignment: AxisAlignment::CENTER,
             minimum_cross_axis_size: 28,
             ..Default::default()
@@ -1415,10 +1448,22 @@ impl BanyuxShellController {
         let mut v_body = View::from(&body_panel.panel);
         card_panel.panel.add_child_view(Some(&mut v_body));
 
+        let mut v_card = View::from(&card_panel.panel);
+        frame_panel.panel.add_child_view(Some(&mut v_card));
+
+        let divider_bar = ThemedPanel::create_sized(COL_TABBAR_BG, 1, 16)?;
+        let mut v_frame = View::from(&frame_panel.panel);
+        row_panel.panel.add_child_view(Some(&mut v_frame));
+        let mut v_div = View::from(&divider_bar.panel);
+        row_panel.panel.add_child_view(Some(&mut v_div));
+
         Some(TabIslandViews {
+            row_panel,
+            frame_panel,
             card_panel,
             accent_bar,
             body_panel,
+            divider_bar,
             select_btn,
             select_fg,
             close_btn,
@@ -1444,10 +1489,11 @@ impl BanyuxShellController {
                 let mut newly_created = Vec::new();
                 for slot_idx in existing_len..tabs_snap.len() {
                     if let Some(island) = self.build_tab_island(self, slot_idx) {
-                        let mut v_card = View::from(&island.card_panel.panel);
-                        strip
-                            .panel
-                            .add_child_view_at(Some(&mut v_card), slot_idx as c_int);
+                        let mut v_row = View::from(&island.row_panel.panel);
+                        strip.panel.add_child_view_at(
+                            Some(&mut v_row),
+                            TAB_STRIP_LEADING_VIEWS + slot_idx as c_int,
+                        );
                         newly_created.push(island);
                     }
                 }
@@ -1463,14 +1509,20 @@ impl BanyuxShellController {
             };
 
             let active_globe =
-                render_icon_image(IconGlyph::TabGlobe, 16, COL_TAB_ACCENT_LINE, None, 4.0);
+                render_icon_image(IconGlyph::TabGlobe, 16, COL_ICON_HOVER_FG, None, 4.0);
             let inactive_globe =
                 render_icon_image(IconGlyph::TabGlobe, 16, COL_ICON_MUTED, None, 4.0);
 
             for (idx, island) in islands_snap.iter().enumerate() {
                 if let Some(slot) = tabs_snap.get(idx) {
                     let is_active = slot.tab_id == active_id;
-                    let (card_bg, top_line, fg, font) = if is_active {
+                    let next_is_active = tabs_snap
+                        .get(idx + 1)
+                        .map(|n| n.tab_id == active_id)
+                        .unwrap_or(false);
+                    let has_next_tab = idx + 1 < tabs_snap.len();
+
+                    let (frame_border, card_bg, top_line, fg, font) = if is_active {
                         let bg = if self.is_private {
                             COL_TAB_PRIV_ACTIVE_BG
                         } else {
@@ -1481,9 +1533,16 @@ impl BanyuxShellController {
                         } else {
                             COL_TAB_ACCENT_LINE
                         };
-                        (bg, line, COL_TEXT_BRIGHT, "Sans, Bold 12px")
+                        (
+                            COL_TAB_ACTIVE_BORDER,
+                            bg,
+                            line,
+                            COL_TEXT_BRIGHT,
+                            "Sans, Bold 12px",
+                        )
                     } else {
                         (
+                            COL_TABBAR_BG,
                             COL_TAB_INACTIVE_BG,
                             COL_TABBAR_BG,
                             COL_TEXT_MUTED,
@@ -1491,10 +1550,19 @@ impl BanyuxShellController {
                         )
                     };
 
+                    let div_col = if !is_active && has_next_tab && !next_is_active {
+                        COL_TAB_DIVIDER
+                    } else {
+                        COL_TABBAR_BG
+                    };
+
                     let label = compact_tab_label(&slot.title, &slot.url);
+                    island.row_panel.set_color(COL_TABBAR_BG);
+                    island.frame_panel.set_color(frame_border);
                     island.card_panel.set_color(card_bg);
                     island.accent_bar.set_color(top_line);
                     island.body_panel.set_color(card_bg);
+                    island.divider_bar.set_color(div_col);
                     island.select_fg.store(fg, Ordering::Relaxed);
 
                     island
@@ -1526,9 +1594,9 @@ impl BanyuxShellController {
                     }
 
                     island.close_btn.set_background_color(0x0000_0000);
-                    island.card_panel.panel.set_visible(1);
+                    island.row_panel.panel.set_visible(1);
                 } else {
-                    island.card_panel.panel.set_visible(0);
+                    island.row_panel.panel.set_visible(0);
                 }
             }
 
@@ -2568,24 +2636,48 @@ wrap_window_delegate! {
             };
             let root_box = win.set_to_box_layout(Some(&root_box_settings));
 
-            // Row 1 (Top): Firefox Proton floating island tab bar
+            // Row 1 (Top): BANYUX Crest + Firefox Proton floating active-tab bar
             let tab_strip_opt = ThemedPanel::create(COL_TABBAR_BG, 0);
+            let mut crest_btn_opt = None;
             let mut add_tab_btn_opt = None;
             if let Some(strip) = &tab_strip_opt {
                 let strip_box = BoxLayoutSettings {
                     horizontal: 1,
                     inside_border_insets: Insets {
                         top: 6,
-                        left: 8,
-                        bottom: 6,
-                        right: 8,
+                        left: 10,
+                        bottom: 5,
+                        right: 10,
                     },
                     between_child_spacing: 6,
                     cross_axis_alignment: AxisAlignment::CENTER,
-                    minimum_cross_axis_size: 42,
+                    minimum_cross_axis_size: 44,
                     ..Default::default()
                 };
                 let _ = strip.panel.set_to_box_layout(Some(&strip_box));
+
+                let crest_fg = if self.shell.is_private {
+                    COL_TAB_PRIV_LINE
+                } else {
+                    COL_ICON_HOVER_FG
+                };
+                if let Some(c_btn) = create_firefox_icon_button(
+                    &self.shell,
+                    CMD_HOME,
+                    IconGlyph::BanyuxCrest,
+                    30,
+                    crest_fg,
+                    "Beranda BANYUX Browser (Alt+Home)",
+                ) {
+                    let mut v = View::from(&c_btn);
+                    strip.panel.add_child_view(Some(&mut v));
+                    crest_btn_opt = Some(c_btn);
+                }
+
+                if let Some(crest_sep) = ThemedPanel::create_sized(COL_TAB_DIVIDER, 1, 18) {
+                    let mut v_sep = View::from(&crest_sep.panel);
+                    strip.panel.add_child_view(Some(&mut v_sep));
+                }
 
                 if let Some(add_btn) = create_firefox_icon_button(
                     &self.shell,
@@ -2604,16 +2696,18 @@ wrap_window_delegate! {
                 win.add_child_view(Some(&mut strip_view));
             }
 
-            // Row 2: Firefox Navigation, Unified URL Capsule, Profile Switcher, Fullscreen & Menu
+            // Row 2: Firefox Navigation, Unified URL Capsule, Extensions, Profile, Fullscreen & Menu
             let cmd_panel_opt = ThemedPanel::create(COL_TOOLBAR_BG, 0);
             let mut back_btn_opt = None;
             let mut fwd_btn_opt = None;
             let mut reload_btn_opt = None;
+            let mut home_btn_opt = None;
             let mut url_border_opt = None;
             let mut url_inner_opt = None;
             let mut omnibox_opt = None;
             let mut star_btn_opt = None;
             let mut shield_btn_opt = None;
+            let mut ext_btn_opt = None;
             let mut profile_btn_opt = None;
             let mut fullscreen_btn_opt = None;
             let mut menu_btn_opt = None;
@@ -2622,14 +2716,14 @@ wrap_window_delegate! {
                 let cmd_box_settings = BoxLayoutSettings {
                     horizontal: 1,
                     inside_border_insets: Insets {
-                        top: 5,
+                        top: 6,
                         left: 10,
                         bottom: 6,
                         right: 10,
                     },
                     between_child_spacing: 6,
                     cross_axis_alignment: AxisAlignment::CENTER,
-                    minimum_cross_axis_size: 44,
+                    minimum_cross_axis_size: 46,
                     ..Default::default()
                 };
                 let cmd_box = cmd_panel.panel.set_to_box_layout(Some(&cmd_box_settings));
@@ -2675,6 +2769,24 @@ wrap_window_delegate! {
                     reload_btn_opt = Some(btn);
                 }
 
+                if let Some(btn) = create_firefox_icon_button(
+                    &self.shell,
+                    CMD_HOME,
+                    IconGlyph::Home,
+                    32,
+                    COL_ICON_NORMAL,
+                    "Beranda (Alt+Home)",
+                ) {
+                    let mut v = View::from(&btn);
+                    cmd_panel.panel.add_child_view(Some(&mut v));
+                    home_btn_opt = Some(btn);
+                }
+
+                if let Some(sp_l) = ThemedPanel::create_sized(COL_TOOLBAR_BG, 6, 1) {
+                    let mut v_sp = View::from(&sp_l.panel);
+                    cmd_panel.panel.add_child_view(Some(&mut v_sp));
+                }
+
                 if let Some(ub_panel) = ThemedPanel::create(COL_CAPSULE_BORDER, 0) {
                     let ub_layout = BoxLayoutSettings {
                         horizontal: 1,
@@ -2698,7 +2810,7 @@ wrap_window_delegate! {
                                 bottom: 1,
                                 right: 6,
                             },
-                            between_child_spacing: 4,
+                            between_child_spacing: 6,
                             cross_axis_alignment: AxisAlignment::CENTER,
                             minimum_cross_axis_size: 32,
                             ..Default::default()
@@ -2716,6 +2828,11 @@ wrap_window_delegate! {
                             let mut v = View::from(&shield_btn);
                             ui_panel.panel.add_child_view(Some(&mut v));
                             shield_btn_opt = Some(shield_btn);
+                        }
+
+                        if let Some(cap_div) = ThemedPanel::create_sized(COL_TAB_DIVIDER, 1, 16) {
+                            let mut v_cd = View::from(&cap_div.panel);
+                            ui_panel.panel.add_child_view(Some(&mut v_cd));
                         }
 
                         let mut omni_del = BanyuxOmniboxDelegate::new(self.shell.clone());
@@ -2771,10 +2888,28 @@ wrap_window_delegate! {
                     url_border_opt = Some(ub_panel);
                 }
 
+                if let Some(sp_r) = ThemedPanel::create_sized(COL_TOOLBAR_BG, 6, 1) {
+                    let mut v_sp = View::from(&sp_r.panel);
+                    cmd_panel.panel.add_child_view(Some(&mut v_sp));
+                }
+
+                if let Some(e_btn) = create_firefox_icon_button(
+                    &self.shell,
+                    CMD_OPEN_EXTENSIONS_BANYUX,
+                    IconGlyph::ExtensionPuzzle,
+                    32,
+                    COL_ICON_NORMAL,
+                    "Ekstensi Browser",
+                ) {
+                    let mut v = View::from(&e_btn);
+                    cmd_panel.panel.add_child_view(Some(&mut v));
+                    ext_btn_opt = Some(e_btn);
+                }
+
                 let prof_fg = if self.shell.is_private {
                     COL_TAB_PRIV_LINE
                 } else {
-                    COL_ICON_HOVER_FG
+                    COL_ICON_NORMAL
                 };
                 if let Some(p_btn) = create_firefox_icon_button(
                     &self.shell,
@@ -2800,6 +2935,11 @@ wrap_window_delegate! {
                     let mut v = View::from(&fs_btn);
                     cmd_panel.panel.add_child_view(Some(&mut v));
                     fullscreen_btn_opt = Some(fs_btn);
+                }
+
+                if let Some(menu_sep) = ThemedPanel::create_sized(COL_TOOLBAR_SEP, 1, 18) {
+                    let mut v_ms = View::from(&menu_sep.panel);
+                    cmd_panel.panel.add_child_view(Some(&mut v_ms));
                 }
 
                 if let Some(m_btn) = create_firefox_icon_button(
@@ -2939,13 +3079,16 @@ wrap_window_delegate! {
                     url_border_panel: url_border_opt,
                     url_inner_panel: url_inner_opt,
                     tab_islands: Vec::new(),
+                    crest_btn: crest_btn_opt,
                     add_tab_btn: add_tab_btn_opt,
                     back_btn: back_btn_opt,
                     fwd_btn: fwd_btn_opt,
                     reload_btn: reload_btn_opt,
+                    home_btn: home_btn_opt,
                     omnibox: omnibox_opt,
                     star_btn: star_btn_opt,
                     shield_btn: shield_btn_opt,
+                    ext_btn: ext_btn_opt,
                     profile_btn: profile_btn_opt,
                     fullscreen_btn: fullscreen_btn_opt,
                     menu_btn: menu_btn_opt,

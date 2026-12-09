@@ -194,8 +194,10 @@ fn newtab_omits_redundant_in_page_navbar_and_embeds_banyux_svg_favicon() {
 fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
     let css_lower = browser_ui::theme::BANYUX_BASE_CSS.to_ascii_lowercase();
     assert!(
-        css_lower.contains("#0ea5e9") && css_lower.contains("#38bdf8") && css_lower.contains("#0b1220"),
-        "BANYUX_BASE_CSS must use BANYUX OS signature sky/ocean blue (#0EA5E9 / #38BDF8) and deep slate (#0B1220)"
+        css_lower.contains("#2563eb")
+            && css_lower.contains("#3b82f6")
+            && css_lower.contains("#171c26"),
+        "BANYUX_BASE_CSS must use BANYUX Executive Cobalt (#2563EB / #3B82F6) and architectural slate (#171C26)"
     );
     for forbidden_green in ["#2ea043", "#3fb950", "#1a7f37", "#116329"] {
         assert!(

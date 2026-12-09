@@ -72,13 +72,13 @@ pub fn verify_not_root_and_linux_sandbox(
 
     if inputs.unprivileged_userns_clone == Some(0) {
         return Err(BrowserError::SandboxUnavailable(
-            "kernel.unprivileged_userns_clone is 0. Enable unprivileged user namespaces (`sudo sysctl -w kernel.unprivileged_userns_clone=1`); BANYUX Browser never falls back to --no-sandbox.".to_string(),
+            "kernel.unprivileged_userns_clone is 0. Enable unprivileged user namespaces (`sudo sysctl -w kernel.unprivileged_userns_clone=1`); BANYUX Browser never runs with the Linux Chromium sandbox disabled.".to_string(),
         ));
     }
 
     if inputs.max_user_namespaces == Some(0) {
         return Err(BrowserError::SandboxUnavailable(
-            "user.max_user_namespaces is 0. Increase user.max_user_namespaces (`sudo sysctl -w user.max_user_namespaces=15000`); BANYUX Browser never falls back to --no-sandbox.".to_string(),
+            "user.max_user_namespaces is 0. Increase user.max_user_namespaces (`sudo sysctl -w user.max_user_namespaces=15000`); BANYUX Browser never runs with the Linux Chromium sandbox disabled.".to_string(),
         ));
     }
 

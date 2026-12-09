@@ -10,6 +10,7 @@ use browser_common::error::BrowserError;
 use browser_common::omnibox::{classify_omnibox_input, OmniboxResolution};
 use browser_core::downloads::{spawn_xdg_open_safe, DownloadControlAction, OpenDownloadResult};
 use browser_core::permissions::{PermissionDecision, PermissionKind};
+use browser_core::resource::sample_browser_process_tree;
 use browser_core::BrowserCore;
 use serde::Deserialize;
 
@@ -396,17 +397,16 @@ impl WebUiRouter {
                     pages::render_extensions_page(&cfg, &exts, &matrix, &nonce, tok_opt),
                 )
             }
-            "diagnostics" => UiResponse::html_ok(
-                &nonce,
-                pages::render_placeholder_stage_page(
-                    &host,
-                    &host.to_ascii_uppercase(),
-                    "Internal BANYUX surface active.",
-                    &cfg,
+            "diagnostics" => {
+                let snap = sample_browser_process_tree(std::process::id());
+                let db_bytes = std::fs::metadata(&self.core.paths.database_file)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                UiResponse::html_ok(
                     &nonce,
-                    tok_opt,
-                ),
-            ),
+                    pages::render_diagnostics_page(&cfg, &snap, db_bytes, &nonce, tok_opt),
+                )
+            }
             _ => UiResponse::json_error(404, "Not Found", "Unknown banyux:// internal page"),
         }
     }
@@ -753,6 +753,12 @@ impl WebUiRouter {
                     .remove_extension(req.profile_id, &payload.slug)?;
                 Ok(UiResponse::json_ok(
                     &serde_json::json!({ "ok": true, "removed": removed }),
+                ))
+            }
+            "diagnostics/snapshot" => {
+                let snap = sample_browser_process_tree(std::process::id());
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "snapshot": snap }),
                 ))
             }
             _ => Ok(UiResponse::json_error(

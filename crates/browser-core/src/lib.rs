@@ -10,6 +10,7 @@ pub mod navigation_policy;
 pub mod permissions;
 pub mod private_session;
 pub mod profiles;
+pub mod resource;
 pub mod tabs;
 
 use crate::adblock::PrivacyAdblockService;

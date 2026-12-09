@@ -108,6 +108,7 @@ fn internal_pages_render_csp_locked_offline_html_and_honest_private_and_password
         "banyux://extensions",
         "banyux://privacy",
         "banyux://profiles",
+        "banyux://diagnostics",
         "banyux://settings#passwords",
         "banyux://crash?url=https%3A%2F%2Fexample.com&reason=renderer_terminated",
     ] {

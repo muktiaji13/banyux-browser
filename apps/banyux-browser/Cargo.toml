@@ -14,3 +14,7 @@ browser-storage = { path = "../../crates/browser-storage" }
 browser-ui = { path = "../../crates/browser-ui" }
 serde.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "stage7_resource_hygiene_and_benchmark_tests"
+harness = false

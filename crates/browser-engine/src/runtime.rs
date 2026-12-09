@@ -11,6 +11,7 @@ use browser_common::paths::{validate_profile_slug, BrowserPaths};
 use browser_common::preflight::{
     current_effective_uid, verify_not_root_and_linux_sandbox, SandboxPreflightInputs,
 };
+use browser_core::resource::sample_browser_process_tree;
 use browser_core::BrowserCore;
 use browser_ui::csrf::CapabilityToken;
 use browser_ui::router::WebUiRouter;
@@ -709,6 +710,304 @@ pub fn run_stage6_headless_e2e_verification(
     };
 
     drop(step_snapshot);
+    core.shutdown();
+    Ok(report)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Stage7BenchmarkReport {
+    pub startup_to_newtab_ms: u64,
+    pub newtab_processes: usize,
+    pub newtab_pss_kib: u64,
+    pub newtab_rss_kib: u64,
+    pub one_tab_processes: usize,
+    pub one_tab_pss_kib: u64,
+    pub one_tab_rss_kib: u64,
+    pub five_tabs_processes: usize,
+    pub five_tabs_pss_kib: u64,
+    pub five_tabs_rss_kib: u64,
+    pub post_close_idle_processes: usize,
+    pub post_close_idle_pss_kib: u64,
+    pub post_close_idle_rss_kib: u64,
+    pub all_renderers_seccomp_sandboxed: bool,
+}
+
+#[derive(Default)]
+struct BenchStepState {
+    phase: u8,
+    extra_close_ticks: u8,
+    report: Stage7BenchmarkReport,
+}
+
+wrap_task! {
+    struct BenchOrchestratorTask {
+        engine: Arc<EngineContext>,
+        bench_state: Arc<Mutex<BenchStepState>>,
+        launch_instant: std::time::Instant,
+        base_url: String,
+        profile_id: i64,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let events = {
+                let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.e2e_events.clone()
+            };
+            let main_pid = std::process::id();
+            let mut st = self.bench_state.lock().unwrap_or_else(|e| e.into_inner());
+
+            match st.phase {
+                0 => {
+                    let saw_newtab = events.iter().any(|e| {
+                        e.starts_with("LOAD_END:priv=false:") && e.contains("banyux://newtab")
+                    });
+                    if saw_newtab {
+                        st.report.startup_to_newtab_ms =
+                            self.launch_instant.elapsed().as_millis() as u64;
+                        let snap = sample_browser_process_tree(main_pid);
+                        st.report.newtab_processes = snap.total_processes;
+                        st.report.newtab_pss_kib = snap.total_pss_kib;
+                        st.report.newtab_rss_kib = snap.total_rss_kib;
+                        st.phase = 1;
+
+                        let first_browser = {
+                            let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.browsers.values().next().map(|b| b.browser.clone())
+                        };
+                        if let Some(mf) = first_browser.and_then(|b| b.main_frame()) {
+                            let u = format!("{}/tab1", self.base_url);
+                            mf.load_url(Some(&CefString::from(u.as_str())));
+                        }
+                    }
+                }
+                1 => {
+                    let saw_tab1 = events
+                        .iter()
+                        .any(|e| e.starts_with("LOAD_END:priv=false:status=200:") && e.ends_with("/tab1"));
+                    if saw_tab1 {
+                        let snap = sample_browser_process_tree(main_pid);
+                        st.report.one_tab_processes = snap.total_processes;
+                        st.report.one_tab_pss_kib = snap.total_pss_kib;
+                        st.report.one_tab_rss_kib = snap.total_rss_kib;
+                        st.phase = 2;
+
+                        for idx in 2..=5 {
+                            let u = format!("{}/tab{idx}", self.base_url);
+                            spawn_chrome_window(&self.engine, self.profile_id, false, &u);
+                        }
+                    }
+                }
+                2 => {
+                    let all_five = (1..=5).all(|idx| {
+                        let suffix = format!("/tab{idx}");
+                        events
+                            .iter()
+                            .any(|e| e.starts_with("LOAD_END:priv=false:status=200:") && e.ends_with(&suffix))
+                    });
+                    if all_five {
+                        let snap = sample_browser_process_tree(main_pid);
+                        st.report.five_tabs_processes = snap.total_processes;
+                        st.report.five_tabs_pss_kib = snap.total_pss_kib;
+                        st.report.five_tabs_rss_kib = snap.total_rss_kib;
+                        st.report.all_renderers_seccomp_sandboxed =
+                            snap.all_renderers_seccomp_sandboxed;
+                        st.phase = 3;
+
+                        // Close 4 of the 5 windows to measure post-close settled memory
+                        let to_close: Vec<Browser> = {
+                            let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                            guard
+                                .browsers
+                                .values()
+                                .skip(1)
+                                .map(|b| b.browser.clone())
+                                .collect()
+                        };
+                        for b in to_close {
+                            if let Some(host) = b.host() {
+                                host.close_browser(1);
+                            }
+                        }
+                    }
+                }
+                3 => {
+                    let remaining = {
+                        let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.browsers.len()
+                    };
+                    if remaining <= 1 {
+                        st.extra_close_ticks = st.extra_close_ticks.saturating_add(1);
+                        if st.extra_close_ticks >= 4 {
+                            let snap = sample_browser_process_tree(main_pid);
+                            st.report.post_close_idle_processes = snap.total_processes;
+                            st.report.post_close_idle_pss_kib = snap.total_pss_kib;
+                            st.report.post_close_idle_rss_kib = snap.total_rss_kib;
+                            st.phase = 4;
+
+                            let mut close_all = E2eCloseAllTask::new(self.engine.clone());
+                            let _ = post_delayed_task(ThreadId::UI, Some(&mut close_all), 40);
+                            return;
+                        }
+                    }
+                }
+                _ => return,
+            }
+
+            drop(st);
+            let mut next = BenchOrchestratorTask::new(
+                self.engine.clone(),
+                self.bench_state.clone(),
+                self.launch_instant,
+                self.base_url.clone(),
+                self.profile_id,
+            );
+            let _ = post_delayed_task(ThreadId::UI, Some(&mut next), 90);
+        }
+    }
+}
+
+pub fn run_stage7_headless_benchmarks(
+    helper_bin: &Path,
+    paths: BrowserPaths,
+) -> Result<Stage7BenchmarkReport, String> {
+    verify_not_root_and_linux_sandbox(
+        current_effective_uid(),
+        &SandboxPreflightInputs::probe_host(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let cef_dir = locate_cef_runtime_dir(Some(helper_bin))
+        .ok_or_else(|| "CEF runtime directory not found".to_string())?;
+    let (core, default_profile) =
+        BrowserCore::initialize(paths).map_err(|e| format!("Core init failed: {e}"))?;
+
+    let token = CapabilityToken::generate().map_err(|e| e.to_string())?;
+    let router = WebUiRouter::new(core.clone(), token);
+    let app_logger =
+        RotatingLogger::new(core.paths.logs_dir.clone(), "browser.log", LogLevel::Info)
+            .map_err(|e| e.to_string())?;
+    let crash_logger =
+        RotatingLogger::new(core.paths.logs_dir.clone(), "crash.log", LogLevel::Info)
+            .map_err(|e| e.to_string())?;
+    let engine = EngineContext::new(
+        core.clone(),
+        router,
+        default_profile.id,
+        app_logger,
+        crash_logger,
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("Failed binding Stage 7 HTTP server: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed reading addr: {e}"))?
+        .port();
+    let _ = listener.set_nonblocking(true);
+    let stop_srv = Arc::new(AtomicBool::new(false));
+    let stop_worker = stop_srv.clone();
+    let srv_handle = thread::spawn(move || {
+        let html = concat!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>BANYUX Bench</title></head>",
+            "<body><h1>Benchmark Workload</h1><p>Measured on Intel Celeron N4020.</p></body></html>"
+        );
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+        );
+        while !stop_worker.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(12));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let base_url = format!("http://127.0.0.1:{port}");
+    let bench_state = Arc::new(Mutex::new(BenchStepState::default()));
+    let launch_instant = std::time::Instant::now();
+
+    let hook_engine = engine.clone();
+    let hook_bench = bench_state.clone();
+    let hook_base = base_url;
+    let hook_prof = default_profile.id;
+    let startup_hook: StartupUiHook = Arc::new(move || {
+        let mut tick = BenchOrchestratorTask::new(
+            hook_engine.clone(),
+            hook_bench.clone(),
+            launch_instant,
+            hook_base.clone(),
+            hook_prof,
+        );
+        let _ = post_delayed_task(ThreadId::UI, Some(&mut tick), 80);
+
+        let mut watchdog = E2eCloseAllTask::new(hook_engine.clone());
+        let _ = post_delayed_task(ThreadId::UI, Some(&mut watchdog), 20_000);
+    });
+
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let argv0 = CString::new("banyux-browser-bench").map_err(|e| e.to_string())?;
+    let mut argv_ptrs = [argv0.as_ptr() as *mut c_char];
+    let main_args = MainArgs {
+        argc: 1,
+        argv: argv_ptrs.as_mut_ptr(),
+    };
+    let locales_dir = cef_dir.join("locales");
+    let settings = Settings {
+        no_sandbox: 0,
+        browser_subprocess_path: CefString::from(helper_bin.to_string_lossy().as_ref()),
+        root_cache_path: CefString::from(core.paths.profiles_root_dir.to_string_lossy().as_ref()),
+        cache_path: CefString::from(default_profile.directory.as_str()),
+        resources_dir_path: CefString::from(cef_dir.to_string_lossy().as_ref()),
+        locales_dir_path: CefString::from(locales_dir.to_string_lossy().as_ref()),
+        log_severity: LogSeverity::WARNING,
+        ..Default::default()
+    };
+
+    let mut cef_app = BanyuxCefApp::new(
+        engine,
+        default_profile.id,
+        false,
+        "banyux://newtab".to_string(),
+        None,
+        Some(startup_hook),
+    );
+
+    let init_rc = initialize(
+        Some(&main_args),
+        Some(&settings),
+        Some(&mut cef_app),
+        std::ptr::null_mut(),
+    );
+    if init_rc != 1 {
+        stop_srv.store(true, Ordering::Relaxed);
+        let _ = srv_handle.join();
+        core.shutdown();
+        return Err(format!("CefInitialize failed (rc={init_rc})"));
+    }
+
+    run_message_loop();
+    shutdown();
+
+    stop_srv.store(true, Ordering::Relaxed);
+    let _ = srv_handle.join();
+
+    let report = bench_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .report
+        .clone();
     core.shutdown();
     Ok(report)
 }

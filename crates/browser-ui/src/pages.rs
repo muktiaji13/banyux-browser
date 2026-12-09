@@ -10,6 +10,7 @@ use browser_core::extensions::{ExtensionApiMatrixEntry, ExtensionRecord};
 use browser_core::history::HistoryEntry;
 use browser_core::permissions::SitePermissionRecord;
 use browser_core::profiles::ProfileRecord;
+use browser_core::resource::ProcessTreeSnapshot;
 
 pub fn html_escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 8);
@@ -1004,18 +1005,80 @@ pub fn render_extensions_page(
     )
 }
 
-pub fn render_placeholder_stage_page(
-    host: &str,
-    title: &str,
-    description: &str,
+pub fn render_diagnostics_page(
     cfg: &AppConfig,
+    snapshot: &ProcessTreeSnapshot,
+    sqlite_size_bytes: u64,
     nonce: &str,
     token_opt: Option<&CapabilityToken>,
 ) -> String {
+    let mut rows = String::new();
+    for entry in &snapshot.entries {
+        let sb_badge = if entry.seccomp_mode == 2 {
+            "<code>Seccomp: 2 (Active)</code>"
+        } else {
+            "<span class=\"muted\">Coordinator / Host</span>"
+        };
+        rows.push_str(&format!(
+            "<tr>\
+               <td><code>{}</code></td>\
+               <td><strong>{}</strong></td>\
+               <td>{sb_badge}</td>\
+               <td>{} KiB ({:.1} MiB)</td>\
+               <td class=\"muted\">{} KiB</td>\
+             </tr>",
+            entry.pid,
+            html_escape(entry.role.label()),
+            entry.pss_kib,
+            (entry.pss_kib as f64) / 1024.0,
+            entry.rss_kib,
+        ));
+    }
+
     let body = format!(
-        "<section class=\"card\"><h1>{}</h1><p class=\"muted\">{}</p></section>",
-        html_escape(title),
-        html_escape(description)
+        "<section class=\"card\">\
+           <div class=\"row\">\
+             <h1 style=\"margin:0;flex:1\">Resource &amp; Sandbox Diagnostics</h1>\
+             <a class=\"btn\" href=\"banyux://diagnostics\">Refresh On-Demand</a>\
+           </div>\
+           <p class=\"muted\">Sampled directly from Linux <code>/proc/&lt;pid&gt;/smaps_rollup</code> (Proportional Set Size) with zero background timers when this page is closed.</p>\
+           <ul>\
+             <li><strong>Engine:</strong> CEF <code>158.0.7</code> / Chromium <code>158.0.8127.108</code> (<code>CEF_RUNTIME_STYLE_CHROME</code>)</li>\
+             <li><strong>Total Process Tree PSS:</strong> <strong>{} KiB ({:.1} MiB)</strong> across {} processes</li>\
+             <li><strong>Summed VmRSS (unshared double-counted):</strong> {} KiB</li>\
+             <li><strong>Renderer Seccomp-BPF Sandbox:</strong> <strong>{}</strong> ({} active renderer processes)</li>\
+             <li><strong>WAL SQLite Database Size:</strong> {} KiB</li>\
+           </ul>\
+         </section>\
+         <section class=\"card\">\
+           <h2>Live Browser Process Tree</h2>\
+           <table class=\"list\">\
+             <thead><tr><th>PID</th><th>Role</th><th>Linux Sandbox</th><th>Actual PSS</th><th>VmRSS</th></tr></thead>\
+             <tbody>{rows}</tbody>\
+           </table>\
+         </section>",
+        snapshot.total_pss_kib,
+        (snapshot.total_pss_kib as f64) / 1024.0,
+        snapshot.total_processes,
+        snapshot.total_rss_kib,
+        if snapshot.all_renderers_seccomp_sandboxed {
+            "Verified Active (Seccomp: 2)"
+        } else if snapshot.renderer_processes == 0 {
+            "No External Renderer Active"
+        } else {
+            "Degraded"
+        },
+        snapshot.renderer_processes,
+        sqlite_size_bytes / 1024,
     );
-    render_shell_document(host, title, cfg, nonce, token_opt, &body, "")
+
+    render_shell_document(
+        "diagnostics",
+        "Diagnostics",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        "",
+    )
 }

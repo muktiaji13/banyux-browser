@@ -149,6 +149,29 @@ struct PermissionSetPayload {
 }
 
 #[derive(Deserialize)]
+struct ExtensionInstallPayload {
+    slug: String,
+    source_dir: String,
+}
+
+#[derive(Deserialize)]
+struct ExtensionTogglePayload {
+    slug: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct ExtensionPrivatePayload {
+    slug: String,
+    allow_in_private: bool,
+}
+
+#[derive(Deserialize)]
+struct ExtensionSlugPayload {
+    slug: String,
+}
+
+#[derive(Deserialize)]
 struct ProfileCreatePayload {
     slug: String,
     name: String,
@@ -361,7 +384,19 @@ impl WebUiRouter {
                     ),
                 )
             }
-            "extensions" | "diagnostics" => UiResponse::html_ok(
+            "extensions" => {
+                let exts = self
+                    .core
+                    .extensions
+                    .list_extensions(req.profile_id)
+                    .unwrap_or_default();
+                let matrix = self.core.extensions.supported_api_matrix();
+                UiResponse::html_ok(
+                    &nonce,
+                    pages::render_extensions_page(&cfg, &exts, &matrix, &nonce, tok_opt),
+                )
+            }
+            "diagnostics" => UiResponse::html_ok(
                 &nonce,
                 pages::render_placeholder_stage_page(
                     &host,
@@ -667,6 +702,58 @@ impl WebUiRouter {
                 let payload: HostPayload = parse_json(&req.body)?;
                 self.core.adblock.remove_allowlisted_host(&payload.host)?;
                 Ok(UiResponse::json_ok(&serde_json::json!({ "ok": true })))
+            }
+            "extensions/list" => {
+                let items = self.core.extensions.list_extensions(req.profile_id)?;
+                let matrix = self.core.extensions.supported_api_matrix();
+                Ok(UiResponse::json_ok(&serde_json::json!({
+                    "ok": true,
+                    "items": items,
+                    "api_matrix": matrix
+                })))
+            }
+            "extensions/install-unpacked" => {
+                let payload: ExtensionInstallPayload = parse_json(&req.body)?;
+                let rec = self.core.extensions.install_unpacked(
+                    req.profile_id,
+                    std::path::Path::new(&payload.source_dir),
+                    &payload.slug,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "extension": rec, "relaunch_recommended": true }),
+                ))
+            }
+            "extensions/toggle" => {
+                let payload: ExtensionTogglePayload = parse_json(&req.body)?;
+                let changed = self.core.extensions.set_enabled(
+                    req.profile_id,
+                    &payload.slug,
+                    payload.enabled,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "changed": changed, "relaunch_recommended": true }),
+                ))
+            }
+            "extensions/allow-private" => {
+                let payload: ExtensionPrivatePayload = parse_json(&req.body)?;
+                let changed = self.core.extensions.set_allow_in_private(
+                    req.profile_id,
+                    &payload.slug,
+                    payload.allow_in_private,
+                )?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "changed": changed }),
+                ))
+            }
+            "extensions/remove" => {
+                let payload: ExtensionSlugPayload = parse_json(&req.body)?;
+                let removed = self
+                    .core
+                    .extensions
+                    .remove_extension(req.profile_id, &payload.slug)?;
+                Ok(UiResponse::json_ok(
+                    &serde_json::json!({ "ok": true, "removed": removed }),
+                ))
             }
             _ => Ok(UiResponse::json_error(
                 404,

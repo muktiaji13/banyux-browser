@@ -5,9 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Chromium Embedded Framework (CEF3 Chrome Runtime) integration layer for BANYUX Browser"
 
 [dependencies]
+browser-common = { path = "../browser-common" }
+browser-core = { path = "../browser-core" }
+browser-storage = { path = "../browser-storage" }
+browser-ui = { path = "../browser-ui" }
 cef.workspace = true
 libc.workspace = true
 serde.workspace = true
@@ -15,4 +18,8 @@ serde_json.workspace = true
 
 [[test]]
 name = "stage0_cef_poc_gate"
+harness = false
+
+[[test]]
+name = "stage6_full_browser_and_mv3_extensions_tests"
 harness = false

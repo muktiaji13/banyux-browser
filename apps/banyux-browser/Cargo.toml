@@ -1,0 +1,16 @@
+[package]
+name = "banyux-browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+browser-common = { path = "../../crates/browser-common" }
+browser-core = { path = "../../crates/browser-core" }
+browser-engine = { path = "../../crates/browser-engine" }
+browser-storage = { path = "../../crates/browser-storage" }
+browser-ui = { path = "../../crates/browser-ui" }
+serde.workspace = true
+serde_json.workspace = true

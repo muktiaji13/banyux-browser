@@ -116,6 +116,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "banyux-browser"
+version = "0.1.0"
+dependencies = [
+ "browser-common",
+ "browser-core",
+ "browser-engine",
+ "browser-storage",
+ "browser-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "banyux-browser-helper"
 version = "0.1.0"
 dependencies = [
@@ -171,6 +184,10 @@ dependencies = [
 name = "browser-engine"
 version = "0.1.0"
 dependencies = [
+ "browser-common",
+ "browser-core",
+ "browser-storage",
+ "browser-ui",
  "cef",
  "libc",
  "serde",

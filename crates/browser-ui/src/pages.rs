@@ -6,6 +6,7 @@ use crate::theme::{theme_attr, BANYUX_BASE_CSS};
 use browser_common::config::AppConfig;
 use browser_core::bookmarks::BookmarkNode;
 use browser_core::downloads::{DownloadRecord, DownloadState};
+use browser_core::extensions::{ExtensionApiMatrixEntry, ExtensionRecord};
 use browser_core::history::HistoryEntry;
 use browser_core::permissions::SitePermissionRecord;
 use browser_core::profiles::ProfileRecord;
@@ -846,6 +847,155 @@ pub fn render_privacy_page(
     render_shell_document(
         "privacy",
         "Privacy & Permissions",
+        cfg,
+        nonce,
+        token_opt,
+        &body,
+        script,
+    )
+}
+
+pub fn render_extensions_page(
+    cfg: &AppConfig,
+    extensions: &[ExtensionRecord],
+    matrix: &[ExtensionApiMatrixEntry],
+    nonce: &str,
+    token_opt: Option<&CapabilityToken>,
+) -> String {
+    let mut ext_rows = String::new();
+    for ext in extensions {
+        let perms = if ext.permissions.is_empty() && ext.host_permissions.is_empty() {
+            "<span class=\"muted\">None declared</span>".to_string()
+        } else {
+            let mut all = ext.permissions.clone();
+            all.extend(ext.host_permissions.clone());
+            html_escape(&all.join(", "))
+        };
+        let state_label = if ext.enabled { "Enabled" } else { "Disabled" };
+        let toggle_label = if ext.enabled { "Disable" } else { "Enable" };
+        let next_enabled = if ext.enabled { "false" } else { "true" };
+        let priv_label = if ext.allow_in_private {
+            "Allowed in Private"
+        } else {
+            "Off in Private"
+        };
+        let next_priv = if ext.allow_in_private {
+            "false"
+        } else {
+            "true"
+        };
+
+        ext_rows.push_str(&format!(
+            "<tr>\
+               <td><strong>{}</strong> <code>v{}</code> <code>MV{}</code><div class=\"muted\">{}</div></td>\
+               <td>{}</td>\
+               <td><strong>{}</strong><div class=\"muted\">{}</div></td>\
+               <td>\
+                 <button class=\"ext-toggle\" data-slug=\"{slug}\" data-enabled=\"{next_enabled}\">{toggle_label}</button> \
+                 <button class=\"ext-priv\" data-slug=\"{slug}\" data-allow=\"{next_priv}\">Toggle Private</button> \
+                 <button class=\"danger ext-rm\" data-slug=\"{slug}\">Remove</button>\
+               </td>\
+             </tr>",
+            html_escape(&ext.name),
+            html_escape(&ext.version),
+            ext.manifest_version,
+            html_escape(&ext.description),
+            perms,
+            state_label,
+            priv_label,
+            slug = html_escape(&ext.slug),
+        ));
+    }
+    if ext_rows.is_empty() {
+        ext_rows.push_str(
+            "<tr><td colspan=\"4\" class=\"muted\">No unpacked extensions installed in this profile.</td></tr>",
+        );
+    }
+
+    let mut matrix_rows = String::new();
+    for item in matrix {
+        matrix_rows.push_str(&format!(
+            "<tr><td><code>{}</code></td><td><strong>{}</strong></td><td class=\"muted\">{}</td></tr>",
+            html_escape(&item.api),
+            html_escape(item.status.label()),
+            html_escape(&item.verification_notes),
+        ));
+    }
+
+    let body = format!(
+        "<section class=\"card\">\
+           <h1>Extensions (CEF Chrome Runtime)</h1>\
+           <div class=\"notice\">\
+             BANYUX Browser supports unpacked Manifest V3 extensions through CEF Chrome Runtime. \
+             It does not claim universal Chrome Web Store compatibility; extensions are disabled in Private Browsing unless explicitly allowed. \
+             Changes to startup <code>--load-extension</code> directories take full effect on next profile launch (advanced runtime state is also inspectable at <code>chrome://extensions</code>).\
+           </div>\
+           <form id=\"ext-install-form\" class=\"row\">\
+             <input id=\"ext-slug\" type=\"text\" placeholder=\"slug (e.g. ublock-dev)\" required aria-label=\"Extension slug\">\
+             <input id=\"ext-dir\" type=\"text\" placeholder=\"/absolute/path/to/unpacked-extension\" required aria-label=\"Unpacked directory path\">\
+             <button type=\"submit\" class=\"primary\">Install Unpacked</button>\
+           </form>\
+           <p id=\"ext-msg\" class=\"muted\"></p>\
+           <table class=\"list\">\
+             <thead><tr><th>Extension</th><th>Declared Permissions</th><th>Status</th><th>Actions</th></tr></thead>\
+             <tbody>{ext_rows}</tbody>\
+           </table>\
+         </section>\
+         <section class=\"card\">\
+           <h2>Empirically Tested Chrome Extension API Matrix</h2>\
+           <table class=\"list\">\
+             <thead><tr><th>API</th><th>Status</th><th>Verification Scope</th></tr></thead>\
+             <tbody>{matrix_rows}</tbody>\
+           </table>\
+         </section>"
+    );
+
+    let script = r#"
+      const msgEl = document.getElementById("ext-msg");
+      const form = document.getElementById("ext-install-form");
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          try {
+            await window.__banyuxPost("extensions/install-unpacked", {
+              slug: document.getElementById("ext-slug").value.trim(),
+              source_dir: document.getElementById("ext-dir").value.trim()
+            });
+            window.location.reload();
+          } catch (err) {
+            if (msgEl) { msgEl.textContent = err.message; }
+          }
+        });
+      }
+      document.querySelectorAll(".ext-toggle").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("extensions/toggle", {
+            slug: btn.dataset.slug,
+            enabled: btn.dataset.enabled === "true"
+          });
+          window.location.reload();
+        });
+      });
+      document.querySelectorAll(".ext-priv").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("extensions/allow-private", {
+            slug: btn.dataset.slug,
+            allow_in_private: btn.dataset.allow === "true"
+          });
+          window.location.reload();
+        });
+      });
+      document.querySelectorAll(".ext-rm").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await window.__banyuxPost("extensions/remove", { slug: btn.dataset.slug });
+          window.location.reload();
+        });
+      });
+    "#;
+
+    render_shell_document(
+        "extensions",
+        "Extensions",
         cfg,
         nonce,
         token_opt,

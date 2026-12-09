@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mukutist
 
+pub mod client_handlers;
 pub mod poc_smoke;
+pub mod runtime;
 pub mod sandbox_audit;
+pub mod scheme_handler;
+pub mod window_manager;

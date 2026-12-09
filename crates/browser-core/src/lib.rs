@@ -4,6 +4,7 @@
 pub mod adblock;
 pub mod bookmarks;
 pub mod downloads;
+pub mod extensions;
 pub mod history;
 pub mod navigation_policy;
 pub mod permissions;
@@ -14,6 +15,7 @@ pub mod tabs;
 use crate::adblock::PrivacyAdblockService;
 use crate::bookmarks::BookmarkService;
 use crate::downloads::DownloadService;
+use crate::extensions::ExtensionService;
 use crate::history::HistoryService;
 use crate::permissions::PermissionService;
 use crate::private_session::PrivateSessionManager;
@@ -39,6 +41,7 @@ pub struct BrowserCore {
     pub downloads: DownloadService,
     pub permissions: PermissionService,
     pub adblock: PrivacyAdblockService,
+    pub extensions: ExtensionService,
 }
 
 impl BrowserCore {
@@ -60,6 +63,8 @@ impl BrowserCore {
         let downloads = DownloadService::new(storage.clone(), private_sessions.clone());
         let permissions = PermissionService::new(storage.clone(), private_sessions.clone());
         let adblock = PrivacyAdblockService::new(storage.clone())?;
+        let extensions =
+            ExtensionService::new(storage.clone(), paths.clone(), private_sessions.clone());
 
         let core = Self {
             paths,
@@ -74,6 +79,7 @@ impl BrowserCore {
             downloads,
             permissions,
             adblock,
+            extensions,
         };
         Ok((core, active_profile))
     }

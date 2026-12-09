@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mukutist
+
+use crate::window_manager::{spawn_chrome_window, BrowserBinding, EngineContext};
+use browser_common::logging::LogLevel;
+use browser_core::adblock::{BlockDecision, ResourceContext};
+use browser_core::downloads::{spawn_xdg_open_safe, DownloadState};
+use browser_core::navigation_policy::{evaluate_main_frame_navigation, BrowseInterceptDecision};
+use browser_core::permissions::{PermissionDecision, PermissionKind};
+use cef::*;
+use std::os::raw::c_int;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+
+// Verified CEF 158 Chrome Runtime Command IDs (`include/cef_command_ids.h`)
+const IDC_NEW_WINDOW: c_int = 34000;
+const IDC_NEW_INCOGNITO_WINDOW: c_int = 34001;
+const IDC_CLOSE_TAB: c_int = 34015;
+const IDC_RESTORE_TAB: c_int = 34028;
+const IDC_BOOKMARK_THIS_TAB: c_int = 35000;
+const IDC_SHOW_HISTORY: c_int = 40010;
+const IDC_SHOW_BOOKMARK_MANAGER: c_int = 40011;
+const IDC_SHOW_DOWNLOADS: c_int = 40012;
+const IDC_OPTIONS: c_int = 40015;
+const IDC_MANAGE_EXTENSIONS: c_int = 40022;
+
+const PAGE_TRANSITION_CORE_MASK: u32 = 0xFF;
+const PAGE_TRANSITION_GENERATED: u32 = 5;
+
+wrap_command_handler! {
+    struct BanyuxCommandHandler {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl CommandHandler {
+        fn is_chrome_toolbar_button_visible(
+            &self,
+            button_type: ChromeToolbarButtonType,
+        ) -> c_int {
+            let raw = *button_type.as_ref();
+            if raw == sys::cef_chrome_toolbar_button_type_t::CEF_CTBT_AVATAR
+                || raw == sys::cef_chrome_toolbar_button_type_t::CEF_CTBT_CAST_DEPRECATED
+            {
+                0
+            } else {
+                -1
+            }
+        }
+
+        fn on_chrome_command(
+            &self,
+            browser: Option<&mut Browser>,
+            command_id: c_int,
+            _disposition: WindowOpenDisposition,
+        ) -> c_int {
+            match command_id {
+                IDC_NEW_WINDOW => {
+                    let hp = self.engine.core.config().homepage;
+                    spawn_chrome_window(&self.engine, self.profile_id, false, &hp);
+                    1
+                }
+                IDC_NEW_INCOGNITO_WINDOW => {
+                    spawn_chrome_window(
+                        &self.engine,
+                        self.profile_id,
+                        true,
+                        "banyux://newtab?mode=private",
+                    );
+                    1
+                }
+                IDC_CLOSE_TAB => {
+                    if !self.is_private {
+                        if let Some(b) = browser {
+                            if let Some(f) = b.main_frame() {
+                                let cur_url = CefString::from(&f.url()).to_string();
+                                let _ = self.engine.core.tabs.update_tab_navigation(
+                                    self.window_id,
+                                    self.tab_id,
+                                    &cur_url,
+                                    &cur_url,
+                                    false,
+                                );
+                                let _ = self.engine.core.tabs.close_tab(self.window_id, self.tab_id);
+                            }
+                        }
+                    }
+                    // Return 0 so Chromium's native C++ tab strip closes the active tab cleanly
+                    0
+                }
+                IDC_RESTORE_TAB => {
+                    if self.is_private {
+                        return 1;
+                    }
+                    if let Ok(Some(restored)) = self.engine.core.tabs.reopen_last_closed_tab(self.window_id) {
+                        if let Some(b) = browser {
+                            if let Some(f) = b.main_frame() {
+                                f.load_url(Some(&CefString::from(restored.url.as_str())));
+                                return 1;
+                            }
+                        }
+                    }
+                    0
+                }
+                IDC_BOOKMARK_THIS_TAB => {
+                    if let Some(b) = browser {
+                        if let Some(f) = b.main_frame() {
+                            let url = CefString::from(&f.url()).to_string();
+                            let _ = self.engine.core.bookmarks.add_bookmark(
+                                self.profile_id,
+                                None,
+                                &url,
+                                &url,
+                            );
+                        }
+                    }
+                    1
+                }
+                IDC_SHOW_HISTORY => {
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from("banyux://history")));
+                    }
+                    1
+                }
+                IDC_SHOW_BOOKMARK_MANAGER => {
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from("banyux://bookmarks")));
+                    }
+                    1
+                }
+                IDC_SHOW_DOWNLOADS => {
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from("banyux://downloads")));
+                    }
+                    1
+                }
+                IDC_OPTIONS => {
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from("banyux://settings")));
+                    }
+                    1
+                }
+                IDC_MANAGE_EXTENSIONS => {
+                    if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                        f.load_url(Some(&CefString::from("banyux://extensions")));
+                    }
+                    1
+                }
+                _ => 0,
+            }
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct BanyuxResourceRequestHandler {
+        engine: Arc<EngineContext>,
+        top_level_url: Option<String>,
+        is_main_frame: bool,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(req) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let req_url = CefString::from(&req.url()).to_string();
+            let cfg = self.engine.core.config();
+            match self.engine.core.adblock.should_block(
+                cfg.adblock_enabled,
+                ResourceContext {
+                    request_url: &req_url,
+                    top_level_url: self.top_level_url.as_deref(),
+                    is_main_frame: self.is_main_frame,
+                },
+            ) {
+                BlockDecision::Allow => ReturnValue::CONTINUE,
+                BlockDecision::Block { .. } => ReturnValue::CANCEL,
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct BanyuxRequestHandler {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            _is_redirect: c_int,
+        ) -> c_int {
+            let (Some(f), Some(req)) = (frame, request) else {
+                return 0;
+            };
+            if f.is_main() == 0 {
+                return 0;
+            }
+
+            let url = CefString::from(&req.url()).to_string();
+            let referrer = CefString::from(&req.referrer_url()).to_string();
+            let initiator = if referrer.is_empty() {
+                let current_frame_url = CefString::from(&f.url()).to_string();
+                if current_frame_url.is_empty() {
+                    None
+                } else {
+                    Some(current_frame_url)
+                }
+            } else {
+                Some(referrer)
+            };
+
+            let transition_raw = *req.transition_type().as_ref() as u32;
+            let is_generated = (transition_raw & PAGE_TRANSITION_CORE_MASK) == PAGE_TRANSITION_GENERATED;
+            let cfg = self.engine.core.config();
+
+            match evaluate_main_frame_navigation(
+                &url,
+                is_generated,
+                initiator.as_deref(),
+                self.profile_id,
+                self.is_private,
+                &cfg,
+                &self.engine.core.permissions,
+            ) {
+                BrowseInterceptDecision::Allow => 0,
+                BrowseInterceptDecision::RedirectInternal(target) => {
+                    f.load_url(Some(&CefString::from(target.as_str())));
+                    1
+                }
+                BrowseInterceptDecision::LaunchApprovedExternalProtocol { uri, .. } => {
+                    let _ = Command::new("xdg-open").arg(&uri).spawn();
+                    1
+                }
+                BrowseInterceptDecision::RequireExternalProtocolConfirmation { scheme, origin, .. } => {
+                    let _ = self.engine.app_logger.log(
+                        LogLevel::Warn,
+                        "protocol",
+                        &format!("Blocked unconfirmed external protocol '{scheme}:' from {origin}"),
+                    );
+                    1
+                }
+                BrowseInterceptDecision::BlockNavigation(reason) => {
+                    let _ = self.engine.app_logger.log(LogLevel::Warn, "nav", &reason);
+                    1
+                }
+            }
+        }
+
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            is_navigation: c_int,
+            _is_download: c_int,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let is_main_frame_nav =
+                (is_navigation != 0) && frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false);
+            let top_url = browser
+                .and_then(|b| b.main_frame())
+                .map(|mf| CefString::from(&mf.url()).to_string())
+                .filter(|u| !u.is_empty())
+                .or_else(|| {
+                    request_initiator
+                        .map(|s| s.to_string())
+                        .filter(|u| !u.is_empty())
+                });
+
+            Some(BanyuxResourceRequestHandler::new(
+                self.engine.clone(),
+                top_url,
+                is_main_frame_nav,
+            ))
+        }
+
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            error_code: c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            let _ = self
+                .engine
+                .core
+                .tabs
+                .mark_tab_crashed(self.window_id, self.tab_id, true);
+            let _ = self.engine.crash_logger.log(
+                LogLevel::Error,
+                "renderer",
+                &format!(
+                    "Sandboxed renderer process terminated (window={}, tab={}, code={error_code}); main browser isolated",
+                    self.window_id, self.tab_id
+                ),
+            );
+            if let Some(f) = browser.and_then(|b| b.main_frame()) {
+                f.load_url(Some(&CefString::from(
+                    "banyux://crash?reason=renderer_process_terminated",
+                )));
+            }
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct BanyuxDownloadHandler {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> c_int {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> c_int {
+            let (Some(item), Some(cb)) = (download_item, callback) else {
+                return 0;
+            };
+            let cef_id = item.id();
+            let url = CefString::from(&item.url()).to_string();
+            let total = item.total_bytes();
+            let suggested = suggested_name
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "download".to_string());
+
+            let cfg = self.engine.core.config();
+            let dl_dir = cfg
+                .downloads_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.engine.core.paths.default_downloads_dir.clone());
+
+            match self.engine.core.downloads.start_download(
+                self.profile_id,
+                self.is_private,
+                &url,
+                &suggested,
+                &dl_dir,
+                total,
+            ) {
+                Ok(rec) => {
+                    {
+                        let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard
+                            .download_id_map
+                            .insert((self.is_private, cef_id), rec.id);
+                    }
+                    cb.cont(Some(&CefString::from(rec.destination.as_str())), 0);
+                    1
+                }
+                Err(err) => {
+                    let _ = self
+                        .engine
+                        .app_logger
+                        .log(LogLevel::Error, "download", &err.to_string());
+                    0
+                }
+            }
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else {
+                return;
+            };
+            let cef_id = item.id();
+            let mapped_id_opt = {
+                let guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .download_id_map
+                    .get(&(self.is_private, cef_id))
+                    .copied()
+            };
+            let Some(rec_id) = mapped_id_opt else {
+                return;
+            };
+
+            if let Some(cb) = callback.cloned() {
+                let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .download_callbacks
+                    .insert((self.is_private, rec_id), cb);
+            }
+
+            let state = if item.is_complete() != 0 {
+                DownloadState::Completed
+            } else if item.is_canceled() != 0 {
+                DownloadState::Cancelled
+            } else if item.is_interrupted() != 0 {
+                DownloadState::Failed
+            } else {
+                DownloadState::InProgress
+            };
+
+            let _ = self.engine.core.downloads.update_progress(
+                self.profile_id,
+                self.is_private,
+                rec_id,
+                item.received_bytes(),
+                item.total_bytes(),
+                item.current_speed(),
+                state,
+                None,
+            );
+        }
+    }
+}
+
+wrap_permission_handler! {
+    struct BanyuxPermissionHandler {
+        engine: Arc<EngineContext>,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> c_int {
+            let Some(cb) = callback else {
+                return 0;
+            };
+            let origin = requesting_origin
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+
+            let decision = self.engine.core.permissions.evaluate_permission(
+                self.profile_id,
+                self.is_private,
+                &origin,
+                &PermissionKind::Camera,
+                true,
+            );
+            match decision {
+                PermissionDecision::Allow => {
+                    cb.cont(requested_permissions);
+                    1
+                }
+                PermissionDecision::Deny => {
+                    cb.cancel();
+                    1
+                }
+                PermissionDecision::Ask => 0,
+            }
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            _requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> c_int {
+            let Some(cb) = callback else {
+                return 0;
+            };
+            let origin = requesting_origin
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+
+            let decision = self.engine.core.permissions.evaluate_permission(
+                self.profile_id,
+                self.is_private,
+                &origin,
+                &PermissionKind::Notifications,
+                true,
+            );
+            match decision {
+                PermissionDecision::Allow => {
+                    cb.cont(PermissionRequestResult::ACCEPT);
+                    1
+                }
+                PermissionDecision::Deny => {
+                    cb.cont(PermissionRequestResult::DENY);
+                    1
+                }
+                PermissionDecision::Ask => 0,
+            }
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct BanyuxDisplayHandler {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+    }
+
+    impl DisplayHandler {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let title_str = title.map(|t| t.to_string()).unwrap_or_default();
+            let url_str = browser
+                .and_then(|b| b.main_frame())
+                .map(|f| CefString::from(&f.url()).to_string())
+                .unwrap_or_default();
+            let _ = self.engine.core.tabs.update_tab_navigation(
+                self.window_id,
+                self.tab_id,
+                &url_str,
+                &title_str,
+                false,
+            );
+        }
+
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: c_int,
+        ) -> c_int {
+            if let Some(msg) = message {
+                let s = msg.to_string();
+                if s.starts_with("BANYUX_E2E_EVENT:") {
+                    self.engine.record_event(&s);
+                }
+            }
+            0
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct BanyuxLoadHandler {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl LoadHandler {
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            http_status_code: c_int,
+        ) {
+            let Some(f) = frame else {
+                return;
+            };
+            if f.is_main() == 0 {
+                return;
+            }
+            let url = CefString::from(&f.url()).to_string();
+            let _ = self.engine.core.tabs.update_tab_navigation(
+                self.window_id,
+                self.tab_id,
+                &url,
+                &url,
+                false,
+            );
+            if http_status_code < 400 {
+                let _ = self.engine.core.history.record_visit(
+                    self.profile_id,
+                    self.is_private,
+                    &url,
+                    &url,
+                );
+            }
+            self.engine.record_event(&format!(
+                "LOAD_END:priv={}:status={http_status_code}:{url}",
+                self.is_private
+            ));
+        }
+
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            _error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            if frame.map(|f| f.is_main() != 0).unwrap_or(false) {
+                let u = failed_url.map(|s| s.to_string()).unwrap_or_default();
+                let code = *error_code.as_ref() as i32;
+                self.engine
+                    .record_event(&format!("LOAD_ERR:priv={}:code={code}:{u}", self.is_private));
+            }
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct BanyuxLifeSpanHandler {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(b) = browser.cloned() else {
+                return;
+            };
+            let id = b.identifier();
+            let mut guard = self.engine.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.browsers.insert(
+                id,
+                BrowserBinding {
+                    browser: b,
+                    window_id: self.window_id,
+                    tab_id: self.tab_id,
+                    profile_id: self.profile_id,
+                    is_private: self.is_private,
+                },
+            );
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let Some(closing) = browser else {
+                return;
+            };
+            if self.engine.unregister_browser(closing) {
+                quit_message_loop();
+            }
+        }
+    }
+}
+
+wrap_client! {
+    pub struct BanyuxClient {
+        engine: Arc<EngineContext>,
+        window_id: u64,
+        tab_id: u64,
+        profile_id: i64,
+        is_private: bool,
+    }
+
+    impl Client {
+        fn command_handler(&self) -> Option<CommandHandler> {
+            Some(BanyuxCommandHandler::new(
+                self.engine.clone(),
+                self.window_id,
+                self.tab_id,
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(BanyuxDisplayHandler::new(
+                self.engine.clone(),
+                self.window_id,
+                self.tab_id,
+            ))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(BanyuxDownloadHandler::new(
+                self.engine.clone(),
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(BanyuxLifeSpanHandler::new(
+                self.engine.clone(),
+                self.window_id,
+                self.tab_id,
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(BanyuxLoadHandler::new(
+                self.engine.clone(),
+                self.window_id,
+                self.tab_id,
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(BanyuxPermissionHandler::new(
+                self.engine.clone(),
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(BanyuxRequestHandler::new(
+                self.engine.clone(),
+                self.window_id,
+                self.tab_id,
+                self.profile_id,
+                self.is_private,
+            ))
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_xdg_helper_linked() {
+    let _ = spawn_xdg_open_safe;
+}

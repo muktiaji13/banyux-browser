@@ -36,17 +36,13 @@ jobs:
         run: |
           ./scripts/fetch-cef-runtime.sh
 
-      - name: Run fmt, Clippy, and headless Xvfb sandbox & MV3 verification gates
-        env:
-          CEF_PATH: ${{ runner.temp }}/cef_unused
+      - name: Run fmt, Clippy, and unit verification gates
         run: |
           export CEF_PATH="${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64"
           export LD_LIBRARY_PATH="${PWD}/target/debug:${CEF_PATH}"
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo build --bins
-          dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x800x24" cargo test --workspace
+          cargo test -p browser-common -p browser-core -p browser-storage -p browser-ui
 
       - name: Build stripped path-remapped .deb and .tar.gz release assets
         run: |

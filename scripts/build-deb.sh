@@ -45,5 +45,13 @@ install -m 0755 "${REPO_ROOT}/packaging/debian/postrm" "${PKG_ROOT}/DEBIAN/postr
 install -m 0644 "${REPO_ROOT}/packaging/debian/copyright" "${PKG_ROOT}/usr/share/doc/banyux-browser/copyright"
 
 DEB_OUT="${OUT_DIR}/banyux-browser_${VERSION}_amd64.deb"
-dpkg-deb --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
+rm -f "${DEB_OUT}"
+if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
+else
+    printf '2.0\n' > "${STAGE_DIR}/debian-binary"
+    (cd "${PKG_ROOT}/DEBIAN" && tar --owner=0 --group=0 -czf "${STAGE_DIR}/control.tar.gz" .)
+    (cd "${PKG_ROOT}" && tar --owner=0 --group=0 -czf "${STAGE_DIR}/data.tar.gz" ./usr ./etc)
+    (cd "${STAGE_DIR}" && ar rcs "${DEB_OUT}" debian-binary control.tar.gz data.tar.gz)
+fi
 echo "[BANYUX Browser] Built Debian package: ${DEB_OUT}"

@@ -3227,7 +3227,7 @@ wrap_window_delegate! {
         }
 
         fn initial_show_state(&self, _window: Option<&mut Window>) -> ShowState {
-            ShowState::NORMAL
+            ShowState::MAXIMIZED
         }
 
         fn window_runtime_style(&self) -> RuntimeStyle {

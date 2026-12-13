@@ -338,6 +338,27 @@ fn newtab_uses_banyux_blue_palette_speed_dial_and_same_origin_omnibox_fetch() {
     });
     assert_eq!(resolve_bad_tok.status_code, 403);
 
+    // GET request on `/api/` must be rejected and Referrer-Policy must lock down to no-referrer
+    let get_api = router.handle(UiRequest {
+        method: "GET".to_string(),
+        url: "banyux://api/bookmarks/list".to_string(),
+        profile_id: default_prof.id,
+        is_private: false,
+        frame_origin: Some("banyux://bookmarks".to_string()),
+        referrer: Some("banyux://bookmarks".to_string()),
+        x_banyux_token: Some(router.capability_token().as_hex().to_string()),
+        body: Vec::new(),
+    });
+    assert_eq!(get_api.status_code, 403);
+    assert!(about_resp
+        .headers
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("Referrer-Policy") && v == "no-referrer"));
+    assert!(resolve_ok
+        .headers
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("Referrer-Policy") && v == "no-referrer"));
+
     core.shutdown();
     let _ = fs::remove_dir_all(&tmp);
 }

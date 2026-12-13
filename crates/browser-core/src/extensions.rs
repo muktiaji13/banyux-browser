@@ -123,20 +123,35 @@ fn verify_safe_relative_asset(base_dir: &Path, rel: &str) -> Result<(), BrowserE
         )));
     }
     let rel_path = Path::new(rel);
-    for comp in rel_path.components() {
-        if !matches!(comp, Component::Normal(_)) {
+    let mut cursor = base_dir.to_path_buf();
+    let comps: Vec<_> = rel_path.components().collect();
+    for (idx, comp) in comps.iter().enumerate() {
+        let Component::Normal(seg) = comp else {
             return Err(BrowserError::UnsafePath(format!(
                 "Traversal component rejected in extension asset '{rel}'"
             )));
+        };
+        cursor.push(seg);
+        let meta = fs::symlink_metadata(&cursor).map_err(|e| {
+            BrowserError::UnsafePath(format!("Missing extension asset '{rel}': {e}"))
+        })?;
+        let is_last = idx + 1 == comps.len();
+        if meta.file_type().is_symlink() {
+            return Err(BrowserError::UnsafePath(format!(
+                "Symbolic link component rejected in extension asset '{rel}'"
+            )));
         }
-    }
-    let full = base_dir.join(rel_path);
-    let meta = fs::symlink_metadata(&full)
-        .map_err(|e| BrowserError::UnsafePath(format!("Missing extension asset '{rel}': {e}")))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(BrowserError::UnsafePath(format!(
-            "Extension asset '{rel}' must be a regular non-symlink file"
-        )));
+        if is_last {
+            if !meta.is_file() {
+                return Err(BrowserError::UnsafePath(format!(
+                    "Extension asset '{rel}' must be a regular non-symlink file"
+                )));
+            }
+        } else if !meta.is_dir() {
+            return Err(BrowserError::UnsafePath(format!(
+                "Extension parent component is not a directory in '{rel}'"
+            )));
+        }
     }
     Ok(())
 }

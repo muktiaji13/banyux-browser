@@ -153,7 +153,7 @@ pub fn verify_banyux_api_request(
     header_token: Option<&str>,
     expected: &CapabilityToken,
 ) -> Result<(), BrowserError> {
-    if !method.eq_ignore_ascii_case("POST") && !method.eq_ignore_ascii_case("GET") {
+    if !method.eq_ignore_ascii_case("POST") {
         return Err(BrowserError::CsrfRejected);
     }
     if !is_valid_banyux_api_url(url) {

@@ -296,8 +296,16 @@ wrap_request_handler! {
 
             let url = CefString::from(&req.url()).to_string();
             let referrer = CefString::from(&req.referrer_url()).to_string();
+            let transition_raw = *req.transition_type().as_ref() as u32;
+            let core_transition = transition_raw & PAGE_TRANSITION_CORE_MASK;
+            let from_address_bar = (transition_raw & 0x0400_0000) != 0;
+            let is_browser_ui_nav = is_main
+                && referrer.is_empty()
+                && (from_address_bar || matches!(core_transition, 1 | 2 | 5 | 8));
             let initiator = if !referrer.is_empty() {
                 Some(referrer)
+            } else if is_browser_ui_nav {
+                None
             } else if !is_main {
                 f.parent()
                     .map(|pf| CefString::from(&pf.url()).to_string())
@@ -315,9 +323,7 @@ wrap_request_handler! {
                 Some(CefString::from(&f.url()).to_string()).filter(|u| !u.is_empty())
             };
 
-            let transition_raw = *req.transition_type().as_ref() as u32;
-            let is_generated =
-                is_main && (transition_raw & PAGE_TRANSITION_CORE_MASK) == PAGE_TRANSITION_GENERATED;
+            let is_generated = is_main && core_transition == PAGE_TRANSITION_GENERATED;
             let cfg = self.engine.core.config();
 
             match evaluate_frame_navigation(
@@ -338,7 +344,9 @@ wrap_request_handler! {
                     1
                 }
                 BrowseInterceptDecision::LaunchApprovedExternalProtocol { uri, .. } => {
-                    let _ = Command::new("xdg-open").arg("--").arg(&uri).spawn();
+                    if !uri.starts_with('-') {
+                        let _ = Command::new("xdg-open").arg(&uri).spawn();
+                    }
                     1
                 }
                 BrowseInterceptDecision::RequireExternalProtocolConfirmation {
@@ -952,13 +960,13 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_before_popup(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             _popup_id: c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
@@ -966,28 +974,51 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            let url_lower = url.trim().to_ascii_lowercase();
+            let source_url = frame
+                .map(|f| CefString::from(&f.url()).to_string())
+                .or_else(|| {
+                    browser
+                        .and_then(|b| b.main_frame())
+                        .map(|mf| CefString::from(&mf.url()).to_string())
+                })
+                .unwrap_or_default();
+            let source_lower = source_url.trim().to_ascii_lowercase();
+            let from_internal = source_lower.starts_with("banyux://")
+                || source_lower.starts_with("chrome://")
+                || source_lower.starts_with("devtools://");
+            let target_is_privileged = url_lower.starts_with("banyux://")
+                || url_lower.starts_with("chrome://")
+                || url_lower.starts_with("devtools://")
+                || url_lower.starts_with("chrome-devtools://")
+                || url_lower.starts_with("file://");
+
+            if !from_internal && (user_gesture == 0 || target_is_privileged) {
+                return 1;
+            }
+
             // Preserve true popup windows (such as Google OAuth Sign-In dialogs) so `window.opener`
             // remains connected for postMessage authentication callbacks.
             if target_disposition == WindowOpenDisposition::NEW_POPUP {
                 return 0;
             }
-            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
             if self.engine.lookup_shell(self.window_id).is_some()
-                && !url.starts_with("devtools://")
-                && !url.starts_with("chrome-devtools://")
+                && !url_lower.starts_with("devtools://")
+                && !url_lower.starts_with("chrome-devtools://")
             {
                 if url.is_empty()
-                    || url == "about:blank"
-                    || url.starts_with("chrome://new-tab-page")
-                    || url.starts_with("chrome://newtab")
+                    || url_lower == "about:blank"
+                    || url_lower.starts_with("chrome://new-tab-page")
+                    || url_lower.starts_with("chrome://newtab")
                 {
                     post_open_tab_in_shell(self.engine.clone(), self.window_id, None);
                     return 1;
                 }
-                if url.starts_with("https://")
-                    || url.starts_with("http://")
-                    || url.starts_with("banyux://")
-                    || url.starts_with("chrome-extension://")
+                if url_lower.starts_with("https://")
+                    || url_lower.starts_with("http://")
+                    || url_lower.starts_with("banyux://")
+                    || url_lower.starts_with("chrome-extension://")
                 {
                     post_open_tab_in_shell(self.engine.clone(), self.window_id, Some(url));
                     return 1;

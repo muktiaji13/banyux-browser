@@ -268,6 +268,47 @@ fn cef_permission_bitmasks_and_subframe_navigation_prevent_escalation_and_bypass
         BrowseInterceptDecision::BlockNavigation(_)
     ));
 
+    // Main-frame navigation triggered by an external web page to internal URLs must also block!
+    assert!(matches!(
+        evaluate_frame_navigation(
+            "banyux://settings",
+            true,
+            false,
+            Some("https://evil.example"),
+            default_prof.id,
+            false,
+            &cfg,
+            &core.permissions
+        ),
+        BrowseInterceptDecision::BlockNavigation(_)
+    ));
+    assert!(matches!(
+        evaluate_frame_navigation(
+            "chrome://settings",
+            true,
+            false,
+            Some("https://evil.example"),
+            default_prof.id,
+            false,
+            &cfg,
+            &core.permissions
+        ),
+        BrowseInterceptDecision::BlockNavigation(_)
+    ));
+    assert!(matches!(
+        evaluate_frame_navigation(
+            "devtools://devtools/bundled/inspector.html",
+            false,
+            false,
+            Some("https://evil.example"),
+            default_prof.id,
+            false,
+            &cfg,
+            &core.permissions
+        ),
+        BrowseInterceptDecision::BlockNavigation(_)
+    ));
+
     core.shutdown();
     let _ = fs::remove_dir_all(&tmp);
 }

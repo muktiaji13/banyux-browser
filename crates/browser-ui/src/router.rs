@@ -50,6 +50,7 @@ impl UiResponse {
                 ("Content-Security-Policy".to_string(), csp),
                 ("X-Frame-Options".to_string(), "DENY".to_string()),
                 ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Referrer-Policy".to_string(), "no-referrer".to_string()),
                 ("Cache-Control".to_string(), "no-store".to_string()),
             ],
             body: html.into_bytes(),
@@ -64,6 +65,7 @@ impl UiResponse {
             mime_type: "application/json",
             headers: vec![
                 ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Referrer-Policy".to_string(), "no-referrer".to_string()),
                 ("Cache-Control".to_string(), "no-store".to_string()),
             ],
             body,
@@ -82,6 +84,7 @@ impl UiResponse {
             mime_type: "application/json",
             headers: vec![
                 ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+                ("Referrer-Policy".to_string(), "no-referrer".to_string()),
                 ("Cache-Control".to_string(), "no-store".to_string()),
             ],
             body,

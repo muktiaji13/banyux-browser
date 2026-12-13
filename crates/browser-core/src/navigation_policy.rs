@@ -88,23 +88,41 @@ pub fn evaluate_frame_navigation(
     let lower = trimmed.to_ascii_lowercase();
 
     if !is_main_frame {
-        if lower.starts_with("banyux://") || lower.starts_with("chrome://") {
+        if lower.starts_with("banyux://")
+            || lower.starts_with("chrome://")
+            || lower.starts_with("devtools://")
+            || lower.starts_with("chrome-devtools://")
+        {
             return BrowseInterceptDecision::BlockNavigation(
                 "Framing internal browser scheme in sub-frame is forbidden".to_string(),
             );
         }
-        for sub_allowed in [
-            "https://",
-            "http://",
-            "chrome-extension://",
-            "devtools://",
-            "about:blank",
-        ] {
+        for sub_allowed in ["https://", "http://", "chrome-extension://", "about:blank"] {
             if lower.starts_with(sub_allowed) {
                 return BrowseInterceptDecision::Allow;
             }
         }
     } else {
+        if (lower.starts_with("banyux://")
+            || lower.starts_with("chrome://")
+            || lower.starts_with("devtools://")
+            || lower.starts_with("chrome-devtools://"))
+            && !is_generated_omnibox
+        {
+            if let Some(raw_init) = initiator_origin {
+                let init_lower = raw_init.trim().to_ascii_lowercase();
+                if !init_lower.is_empty()
+                    && !init_lower.starts_with("banyux://")
+                    && !init_lower.starts_with("chrome://")
+                    && !init_lower.starts_with("devtools://")
+                {
+                    return BrowseInterceptDecision::BlockNavigation(
+                        "External origins cannot navigate to internal browser URLs".to_string(),
+                    );
+                }
+            }
+        }
+
         if let Some(banyux_target) = map_chrome_internal_redirect(&lower, is_private) {
             return BrowseInterceptDecision::RedirectInternal(banyux_target);
         }

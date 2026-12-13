@@ -1,5 +1,8 @@
 /target/
 /.superpowers/
+/dist/
+/.agents/
+/firefox*
 *.db
 *.db-wal
 *.db-shm

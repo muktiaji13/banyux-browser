@@ -47,6 +47,21 @@ pub fn ensure_dir_no_symlink(dir: &Path, mode: u32) -> Result<(), BrowserError> 
 }
 
 pub fn validate_no_symlink_dir(dir: &Path) -> Result<(), BrowserError> {
+    for ancestor in dir.ancestors() {
+        if ancestor == Path::new("/") || ancestor.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(anc_meta) = fs::symlink_metadata(ancestor) {
+            if anc_meta.file_type().is_symlink() {
+                return Err(BrowserError::UnsafePath(format!(
+                    "Ancestor directory '{}' of '{}' is a symbolic link",
+                    ancestor.display(),
+                    dir.display()
+                )));
+            }
+        }
+    }
+
     let meta = fs::symlink_metadata(dir).map_err(|e| {
         BrowserError::UnsafePath(format!("Cannot inspect directory '{}': {e}", dir.display()))
     })?;

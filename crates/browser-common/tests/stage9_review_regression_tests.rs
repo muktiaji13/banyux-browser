@@ -92,3 +92,24 @@ fn logger_redacts_authorization_bearer_tokens_and_quoted_credential_urls() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn validate_no_symlink_dir_blocks_symlinked_ancestors() {
+    use browser_common::fs_safe::validate_no_symlink_dir;
+    use std::os::unix::fs::symlink;
+
+    let tmp = std::env::temp_dir().join(format!("banyux_s9_common_anc_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let real_parent = tmp.join("real_parent");
+    fs::create_dir_all(real_parent.join("nested")).expect("mkdir nested");
+    let link_parent = tmp.join("link_parent");
+    symlink(&real_parent, &link_parent).expect("symlink parent");
+
+    assert!(
+        validate_no_symlink_dir(&link_parent.join("nested")).is_err(),
+        "must reject directory reached through symlinked ancestor"
+    );
+    assert!(validate_no_symlink_dir(&real_parent.join("nested")).is_ok());
+
+    let _ = fs::remove_dir_all(&tmp);
+}

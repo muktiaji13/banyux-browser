@@ -1,6 +1,6 @@
 # BANYUX Browser (`org.banyux.Browser`)
 
-**BANYUX Browser** (`banyux-browser`, `v0.1.0`) adalah browser web desktop Linux berbasis **Chromium 158** melalui **CEF3 Chrome Runtime** (`158.0.7+g8900448+chromium-158.0.8127.108`) dengan app layer, manajemen profil, database WAL SQLite, config TOML, ad & tracker blocker, serta kebijakan keamanan yang ditulis sepenuhnya dengan **Rust**.
+**BANYUX Browser** (`banyux-browser`, `v0.1.1`) adalah browser web desktop Linux berbasis **Chromium 158** melalui **CEF3 Chrome Runtime** (`158.0.7+g8900448+chromium-158.0.8127.108`) dengan app layer, manajemen profil, database WAL SQLite, config TOML, ad & tracker blocker, serta kebijakan keamanan yang ditulis sepenuhnya dengan **Rust**.
 
 > **Catatan Arsitektur:** BANYUX Browser tidak membangun rendering engine web sendiri. Rendering HTML/CSS, eksekusi V8 JavaScript, network stack TLS, *Site Isolation*, dan process sandbox ditangani oleh Chromium/CEF, sedangkan Rust mengelola control plane browser secara ringan tanpa background telemetry daemon.
 
@@ -32,12 +32,12 @@
 
 ## Metode 1 - Pasang Paket `.deb` di BANYUX OS / Ubuntu 24.04 LTS (Paling Direkomendasikan)
 
-Download `banyux-browser_0.1.0_amd64.deb` dan `SHA256SUMS` dari halaman **GitHub Releases**, lalu jalankan:
+Download `banyux-browser_0.1.1_amd64.deb` dan `SHA256SUMS` dari halaman **GitHub Releases**, lalu jalankan:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
 sudo apt-get update
-sudo apt-get install -y ./banyux-browser_0.1.0_amd64.deb
+sudo apt-get install -y ./banyux-browser_0.1.1_amd64.deb
 
 # Verifikasi kesehatan sandbox, runtime CEF, dan SQLite WAL:
 banyux-browser --doctor
@@ -47,8 +47,8 @@ banyux-browser --doctor
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf banyux-browser-0.1.0-linux-x86_64.tar.gz
-cd banyux-browser-0.1.0-linux-x86_64
+tar -xzf banyux-browser-0.1.1-linux-x86_64.tar.gz
+cd banyux-browser-0.1.1-linux-x86_64
 sudo cp -a usr/. /usr/
 
 # Khusus Ubuntu 24.04 / BANYUX OS (AppArmor userns):
@@ -85,7 +85,7 @@ banyux-browser --doctor
 
 ---
 
-## Fitur Utama (`v0.1.0`)
+## Fitur Utama (`v0.1.1`)
 
 - **Rendering Chromium 158 & Multi-Tab Native (`CEF_RUNTIME_STYLE_CHROME`):** Kompatibilitas standar web modern, multi-tab strip, multi-window, Find-in-Page (`Ctrl+F`), Zoom, Print (`Ctrl+P`), dan Developer Tools (`F12` / `Ctrl+Shift+I`).
 - **Dukungan Extension Manifest V3 (`banyux://extensions`):** Memvalidasi `manifest.json`, menampilkan izin sebelum diaktifkan, menonaktifkan extension secara default di mode Private, dan mencatat matriks API hasil uji nyata di [`docs/extension-support.md`](docs/extension-support.md).

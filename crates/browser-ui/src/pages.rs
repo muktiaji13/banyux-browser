@@ -1330,10 +1330,10 @@ pub fn render_about_page(
              {brand_svg}\
              <div>\
                <h1 class=\"flex-title\">BANYUX Browser</h1>\
-               <div class=\"muted\">Version <code>0.1.0</code> | Application ID <code>org.banyux.Browser</code></div>\
+               <div class=\"muted\">Version <code>{}</code> | Application ID <code>org.banyux.Browser</code></div>\
              </div>\
            </div>\
-           <p>BANYUX Browser adalah peramban desktop modern berbasis Chromium dan Rust yang dirancang khusus untuk ekosistem <strong>BANYUX OS</strong> serta distribusi Linux modern.</p>\
+           <p>BANYUX Browser adalah browser desktop modern berbasis Chromium dan Rust yang dirancang khusus untuk ekosistem <strong>BANYUX OS</strong> serta distribusi Linux modern.</p>\
            <ul class=\"clean-list\">\
              <li><span><strong>Application Shell &amp; Core</strong></span><span>Rust (Native CEF Views + SQLite WAL)</span></li>\
              <li><span><strong>Web Rendering Engine</strong></span><span>Chromium <code>158.0.8127.108</code> (CEF <code>158.0.7</code> Chrome Runtime)</span></li>\
@@ -1348,6 +1348,7 @@ pub fn render_about_page(
              <a class=\"btn\" href=\"banyux://profiles\">Kelola Profil</a>\
            </div>\
          </section>",
+        env!("CARGO_PKG_VERSION"),
         html_escape(cfg.default_search_engine.display_name()),
     );
 

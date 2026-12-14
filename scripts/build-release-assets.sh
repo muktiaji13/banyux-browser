@@ -13,7 +13,7 @@ umask 022
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-VERSION="${1:-0.1.0}"
+VERSION="${1:-0.1.1}"
 OUT_DIR="${REPO_ROOT}/dist"
 CEF_SRC="${CEF_PATH:-${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64}"
 

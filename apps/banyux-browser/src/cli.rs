@@ -113,7 +113,9 @@ where
 #[allow(dead_code)]
 pub fn help_text() -> &'static str {
     concat!(
-        "BANYUX Browser (org.banyux.Browser) v0.1.0\n",
+        "BANYUX Browser (org.banyux.Browser) v",
+        env!("CARGO_PKG_VERSION"),
+        "\n",
         "Rust-first Chromium Desktop Web Browser for BANYUX OS & Linux\n\n",
         "USAGE:\n",
         "  banyux-browser [OPTIONS] [URL]\n\n",

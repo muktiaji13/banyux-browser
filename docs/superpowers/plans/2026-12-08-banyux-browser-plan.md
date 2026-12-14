@@ -305,7 +305,7 @@
 
 - [ ] **Step 3: Implement icons, `.desktop`, AppArmor profile, `PKGBUILD`, Debian/tarball/installer scripts, `.github/workflows/release.yml`, and all remaining documentation**
 
-- [ ] **Step 4: Build stripped path-remapped release binaries, verify packaging & full Stage 0–8 test suite under Xvfb, Clippy, and rustfmt**
+- [ ] **Step 4: Build stripped path-remapped release binaries, verify packaging & full Stage 0-8 test suite under Xvfb, Clippy, and rustfmt**
   - Run: `CEF_PATH="$HOME/.local/share/cef" LD_LIBRARY_PATH="$HOME/.local/share/cef" CARGO_BUILD_JOBS=1 dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x800x24" cargo test --workspace && CEF_PATH="$HOME/.local/share/cef" CARGO_BUILD_JOBS=1 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`
 
 - [ ] **Step 5: Commit Task 9 on `feat/banyux-browser` (proceeding to Stage 9 Whole-Branch Independent Review before any merge/push)**

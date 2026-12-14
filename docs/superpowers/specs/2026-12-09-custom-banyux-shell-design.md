@@ -10,7 +10,7 @@ Live desktop testing of `a3a5476` surfaced three UX and resource issues with sto
 
 1. **Stock Chrome Look & Locked 3-Dot Menu (`⋮`):** `TYPE_NORMAL` renders stock Chromium's top tab strip and locks its internal C++ 3-dot app menu (`CefCommandHandler` cannot insert custom BANYUX menu items), forcing `banyux://*` pages to render an extra horizontal navigation bar inside web content.
 2. **Taskbar / Panel Icon Reverting to Chromium:** `TYPE_NORMAL` bypasses `CefWindowDelegate::GetLinuxWindowProperties` and `CefWindow::SetWindowIcon` / `SetWindowAppIcon`, causing X11/XFCE and Wayland panels to display Chromium's default donut icon and `WM_CLASS="chromium"` after launch.
-3. **Unnecessary Background Process Overhead (~750 MB VmRSS):** Stock Chrome runtime enables `SpareRendererForSitePerProcess`, `BackForwardCache`, `Prerender2`, `MediaRouter`, `Translate`, and `OptimizationGuide`, spawning 10–11 subprocesses for a single tab.
+3. **Unnecessary Background Process Overhead (~750 MB VmRSS):** Stock Chrome runtime enables `SpareRendererForSitePerProcess`, `BackForwardCache`, `Prerender2`, `MediaRouter`, `Translate`, and `OptimizationGuide`, spawning 10-11 subprocesses for a single tab.
 
 ## 2. Approaches Considered
 

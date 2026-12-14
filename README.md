@@ -1,8 +1,8 @@
 # BANYUX Browser (`org.banyux.Browser`)
 
-**BANYUX Browser** (`banyux-browser`, `v0.1.0`) adalah browser web desktop Linux berbasis **Chromium 158** melalui **CEF3 Chrome Runtime** (`158.0.7+g8900448+chromium-158.0.8127.108`) dengan lapisan aplikasi, manajemen profil, database WAL SQLite, konfigurasi TOML, pemblokir iklan/pelacak, serta kebijakan keamanan yang dikembangkan sepenuhnya menggunakan **Rust**.
+**BANYUX Browser** (`banyux-browser`, `v0.1.0`) adalah browser web desktop Linux berbasis **Chromium 158** melalui **CEF3 Chrome Runtime** (`158.0.7+g8900448+chromium-158.0.8127.108`) dengan app layer, manajemen profil, database WAL SQLite, config TOML, ad & tracker blocker, serta kebijakan keamanan yang ditulis sepenuhnya dengan **Rust**.
 
-> **Prinsip Jujur Produk:** BANYUX Browser bukan mesin perender web baru dari nol. Seluruh rendering HTML/CSS, eksekusi V8 JavaScript, stack jaringan TLS, isolasi situs (*Site Isolation*), dan sandbox proses ditangani oleh Chromium/CEF, sedangkan Rust mengelola control plane browser secara ringan, terisolasi, dan mudah diaudit tanpa daemon telemetri latar belakang.
+> **Catatan Arsitektur:** BANYUX Browser tidak membangun rendering engine web sendiri. Rendering HTML/CSS, eksekusi V8 JavaScript, network stack TLS, *Site Isolation*, dan process sandbox ditangani oleh Chromium/CEF, sedangkan Rust mengelola control plane browser secara ringan tanpa background telemetry daemon.
 
 ---
 
@@ -12,18 +12,18 @@
 >
 > **BANYUX Browser MENOLAK berjalan sebagai `root` (`UID 0`) dan WAJIB mengaktifkan Linux Chromium Sandbox (`Seccomp-BPF` + *Unprivileged User Namespaces*, `no_sandbox = 0`). Browser TIDAK AKAN PERNAH diam-diam turun ke `--no-sandbox`!**
 >
-> ### 1. Sistem Operasi & Arsitektur
+> ### 1. OS & Arsitektur
 > - **Arsitektur:** Linux `x86_64` (`amd64`) dengan `glibc >= 2.39`
 > - **Target Utama:** **BANYUX OS**, **Ubuntu 24.04 LTS (Noble)**, dan **Arch Linux**
 > - **Sesi Grafis:** X11 atau XWayland (`GTK3`, `NSS`, `ALSA/PipeWire`, `Mesa/DRM`, `libsecret-1-0`, `xdg-utils`)
 >
 > ### 2. Persyaratan Kernel Sandbox Linux (KRITIS!)
-> - **BANYUX OS & Ubuntu 24.04 LTS:** Ubuntu 24.04 mengaktifkan `kernel.apparmor_restrict_unprivileged_userns = 1`. Paket `.deb` resmi BANYUX Browser otomatis memasang profil `/etc/apparmor.d/banyux-browser` (`userns,`). Jika memasang manual lewat `.tar.gz`, **wajib** menyalin `/etc/apparmor.d/banyux-browser` dan menjalankan `sudo apparmor_parser -r /etc/apparmor.d/banyux-browser`.
+> - **BANYUX OS & Ubuntu 24.04 LTS:** Ubuntu 24.04 mengaktifkan `kernel.apparmor_restrict_unprivileged_userns = 1`. Paket `.deb` resmi BANYUX Browser otomatis memasang profil `/etc/apparmor.d/banyux-browser` (`userns,`). Jika install manual lewat `.tar.gz`, **wajib** copy `/etc/apparmor.d/banyux-browser` lalu jalankan `sudo apparmor_parser -r /etc/apparmor.d/banyux-browser`.
 > - **Arch Linux:** Pastikan `sysctl kernel.unprivileged_userns_clone` bernilai `1` (aktif secara bawaan di kernel `linux` standar; pada `linux-hardened` aktifkan via `sudo sysctl -w kernel.unprivileged_userns_clone=1`).
 >
 > ### 3. Ruang Disk & Memori (Ukuran Terukur Asli)
-> - **Ukuran Paket Unduhan (`.deb` / `.tar.gz`):** ~`130–160 MiB` terkompresi
-> - **Ukuran Terpasang di Disk (`/usr/lib/banyux-browser` stripped):** ~`345 MiB` (`libcef.so` stripped `271.6 MiB` + `resources.pak` `25.1 MiB` + `icudtl.dat` `10.3 MiB` + locales + ANGLE/SwiftShader + biner Rust)
+> - **Ukuran Paket Download (`.deb` / `.tar.gz`):** ~`130-160 MiB` terkompresi
+> - **Ukuran Terpasang di Disk (`/usr/lib/banyux-browser` stripped):** ~`345 MiB` (`libcef.so` stripped `271.6 MiB` + `resources.pak` `25.1 MiB` + `icudtl.dat` `10.3 MiB` + locales + ANGLE/SwiftShader + binary Rust)
 > - **Penggunaan RAM Aktual (Terukur PSS di Intel Celeron N4020):** `~352.3 MiB` pada `banyux://newtab`, `~381.7 MiB` pada 1 tab aktif, dan `~436.0 MiB` pada 5 tab aktif.
 
 ---
@@ -32,7 +32,7 @@
 
 ## Metode 1 - Pasang Paket `.deb` di BANYUX OS / Ubuntu 24.04 LTS (Paling Direkomendasikan)
 
-Unduh `banyux-browser_0.1.0_amd64.deb` dan `SHA256SUMS` dari halaman **GitHub Releases**, lalu jalankan:
+Download `banyux-browser_0.1.0_amd64.deb` dan `SHA256SUMS` dari halaman **GitHub Releases**, lalu jalankan:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
@@ -67,7 +67,7 @@ sudo pacman -S --needed rust clang cmake ninja curl bzip2 gtk3 nss nspr alsa-lib
   libcups libdrm libxkbcommon libxcomposite libxdamage libxfixes libxrandr \
   mesa pango cairo libsecret xdg-utils
 
-# Unduh & verifikasi runtime CEF 158.0.7 minimal ke ~/.local/share/cef:
+# Download & verifikasi runtime CEF 158.0.7 minimal ke ~/.local/share/cef:
 ./scripts/fetch-cef-runtime.sh
 
 # Build release binary (gunakan CARGO_BUILD_JOBS=1 bila sistem tanpa swap / RAM <= 8 GiB):
@@ -88,23 +88,23 @@ banyux-browser --doctor
 ## Fitur Utama (`v0.1.0`)
 
 - **Rendering Chromium 158 & Multi-Tab Native (`CEF_RUNTIME_STYLE_CHROME`):** Kompatibilitas standar web modern, multi-tab strip, multi-window, Find-in-Page (`Ctrl+F`), Zoom, Print (`Ctrl+P`), dan Developer Tools (`F12` / `Ctrl+Shift+I`).
-- **Dukungan Ekstensi Manifest V3 yang Diukur Jujur (`banyux://extensions`):** Memvalidasi `manifest.json`, menampilkan izin sebelum diaktifkan, menonaktifkan ekstensi secara default di mode Private, dan mendokumentasikan matriks API yang diuji nyata di [`docs/extension-support.md`](docs/extension-support.md).
-- **Profil Terisolasi & Private Browsing Bebas Jejak SQLite (`banyux://profiles`):** Setiap profil memiliki direktori konteks Chromium sendiri (`~/.config/banyux-browser/profiles/<slug>`) dan cakupan `profile_id` terpisah di WAL SQLite. Jendela Private menggunakan `CefRequestContext` in-memory per-profil dan menulis **0 baris** ke database SQLite (`history`, `closed_tabs`, `downloads`).
-- **Keamanan Berlapis:** Sandbox renderer `Seccomp: 2` terverifikasi, proteksi symlink `O_NOFOLLOW`, gerbang konfirmasi unduhan executable/ELF, gerbang protokol eksternal bebas shell, pemblokir iklan & pelacak `O(1)` (`< 50 µs`), serta halaman internal `banyux://` bertoken anti-CSRF 256-bit waktu-konstan (`X-Banyux-Token`).
+- **Dukungan Extension Manifest V3 (`banyux://extensions`):** Memvalidasi `manifest.json`, menampilkan izin sebelum diaktifkan, menonaktifkan extension secara default di mode Private, dan mencatat matriks API hasil uji nyata di [`docs/extension-support.md`](docs/extension-support.md).
+- **Profil Terisolasi & Private Browsing Bebas Jejak SQLite (`banyux://profiles`):** Setiap profil punya folder konteks Chromium sendiri (`~/.config/banyux-browser/profiles/<slug>`) dan cakupan `profile_id` terpisah di WAL SQLite. Window Private memakai `CefRequestContext` in-memory per-profil dan menulis **0 baris** ke database SQLite (`history`, `closed_tabs`, `downloads`).
+- **Keamanan Berlapis:** Sandbox renderer `Seccomp: 2`, proteksi symlink `O_NOFOLLOW`, dialog konfirmasi download executable/ELF, dialog protokol eksternal bebas shell, ad & tracker blocker `O(1)` (`< 50 µs`), serta halaman internal `banyux://` bertoken anti-CSRF 256-bit constant-time (`X-Banyux-Token`).
 - **Integrasi BANYUX OS & Control Center:** Kontrak cepat `< 15 ms` melalui `banyux-browser --status-json`, `banyux-browser --doctor`, dan `banyux-browser --open-page <halaman>`.
 
 ---
 
-## Pintasan Keyboard & CLI
+## Shortcut Keyboard & CLI
 
-| Pintasan / Perintah | Fungsi |
+| Shortcut / Perintah | Fungsi |
 |---|---|
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Tab baru (`banyux://newtab`) / Tutup tab / Buka kembali tab tertutup |
-| `Ctrl+N` / `Ctrl+Shift+N` | Jendela baru / Jendela Private Browsing baru |
-| `Ctrl+L` / `Ctrl+R` | Fokus bilah alamat / Muat ulang halaman |
+| `Ctrl+N` / `Ctrl+Shift+N` | Window baru / Window Private Browsing baru |
+| `Ctrl+L` / `Ctrl+R` | Fokus address bar / Reload halaman |
 | `Ctrl+D` / `Ctrl+H` / `Ctrl+J` | Simpan bookmark / Buka `banyux://history` / Buka `banyux://downloads` |
 | `banyux-browser --doctor` | Audit jalur XDG, runtime CEF, sandbox Linux, dan skema WAL SQLite |
-| `banyux-browser --status-json` | Keluaran status JSON baca-saja untuk BANYUX Control Center |
+| `banyux-browser --status-json` | Output status JSON read-only untuk BANYUX Control Center |
 
 ---
 
@@ -126,4 +126,4 @@ banyux-browser --doctor
 
 ## Lisensi
 
-Kode asli aplikasi **BANYUX Browser** dilisensikan di bawah **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (`Copyright (C) 2026 Mukutist`). Distribusi biner Chromium Embedded Framework (CEF) dan komponen Chromium menyertakan pemberitahuan lisensi pihak ketiga lengkap pada `CREDITS.html` (`/usr/lib/banyux-browser/CREDITS.html`).
+Kode asli aplikasi **BANYUX Browser** dilisensikan di bawah **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (`Copyright (C) 2026 Mukutist`). Distribusi binary Chromium Embedded Framework (CEF) dan komponen Chromium menyertakan pemberitahuan lisensi pihak ketiga lengkap pada `CREDITS.html` (`/usr/lib/banyux-browser/CREDITS.html`).

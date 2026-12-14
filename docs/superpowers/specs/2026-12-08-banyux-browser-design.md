@@ -18,11 +18,11 @@
 ## 1. Intent, Why, Goals, Non-Goals & Anti-Goals
 
 ### 1.1 Intent & Why
-BANYUX OS needs a native desktop web browser with full modern Chromium web rendering and Chrome Manifest V3 extension support, governed by an auditable, zero-telemetry **Rust** control plane for profile isolation, private browsing, bookmarks/history/downloads storage, permission gates, and ad/tracker filtering-without background updater daemons or weakened sandbox flags.
+BANYUX OS needs a native desktop web browser with full modern Chromium web rendering and Chrome Manifest V3 extension support, governed by an auditable, zero-telemetry **Rust** control plane for profile isolation, private browsing, bookmarks/history/downloads storage, permission gates, and ad/tracker filtering, without background updater daemons or weakened sandbox flags.
 
 ### 1.2 Goals
 1. **Modern Web & MV3 Extension Compatibility:** Render websites through Chromium (CEF 158 release branch, `CEF_RUNTIME_STYLE_CHROME`) with native multi-tab management, Find-in-Page, DevTools, PDF/media support, and honest, empirically verified Chrome Manifest V3 extension support.
-2. **Uncompromised Chromium Security:** Keep multi-process isolation, **Linux User-Namespace + Seccomp-BPF Sandbox (`no_sandbox = 0`)**, **Site Isolation**, strict TLS certificate validation, external-protocol confirmation gates, and non-root execution (`geteuid() != 0`) active in all builds-shipping `/etc/apparmor.d/banyux-browser` so Ubuntu 24.04 / BANYUX OS (`kernel.apparmor_restrict_unprivileged_userns = 1`) runs full sandboxing out of the box without `--no-sandbox`.
+2. **Uncompromised Chromium Security:** Keep multi-process isolation, **Linux User-Namespace + Seccomp-BPF Sandbox (`no_sandbox = 0`)**, **Site Isolation**, strict TLS certificate validation, external-protocol confirmation gates, and non-root execution (`geteuid() != 0`) active in all builds, shipping `/etc/apparmor.d/banyux-browser` so Ubuntu 24.04 / BANYUX OS (`kernel.apparmor_restrict_unprivileged_userns = 1`) runs full sandboxing out of the box without `--no-sandbox`.
 3. **Single-Instance Rust Control Plane & WAL SQLite Storage:** Run one coordinated main browser process across profiles and private windows (via CEF's `root_cache_path` ProcessSingleton + `OnAlreadyRunningAppRelaunch`) backed by a single-writer WAL-mode SQLite worker (`~/.local/share/banyux-browser/browser.db`) off the UI/IO threads.
 4. **Origin-Isolated `banyux://` Internal Pages:** Serve zero-telemetry local UI surfaces (`banyux://newtab`, `banyux://settings`, `banyux://bookmarks`, `banyux://history`, `banyux://downloads`, `banyux://extensions`, `banyux://privacy`, `banyux://profiles`, `banyux://diagnostics`, `banyux://crash`) in BANYUX dark-slate (`#0B1220` / `#111827`) and sky-cyan (`#38BDF8`) with light-theme support via an in-process `CefSchemeHandlerFactory`, exposing zero V8 bridges on untrusted web pages.
 5. **Maintainable CEF Security Updates & Cross-Distro Packaging:** Pin exact CEF + Chromium versions in `cef-version.toml`, cache prebuilt CEF binaries via `CEF_PATH`, validate `.deb` / `.tar.gz` / `PKGBUILD` locally on Arch, and build Ubuntu 24.04 (`glibc 2.39`) release binaries via `.github/workflows/release.yml` on `ubuntu-24.04` runners.
@@ -44,7 +44,7 @@ BANYUX OS needs a native desktop web browser with full modern Chromium web rende
 
 ## 2. Architectural Approaches & Selected Path
 
-Upstream CEF 128–158 enforces a C++ invariant (`include/internal/cef_types_runtime.h`):
+Upstream CEF 128-158 enforces a C++ invariant (`include/internal/cef_types_runtime.h`):
 > *A Chrome-style `CefWindow` (`CEF_RUNTIME_STYLE_CHROME`) can host at most **one** Chrome-style `CefBrowserView`, whereas Alloy-style `CefBrowserView`s allow multiple views per custom container but do **not** support Chrome Extensions (`chrome.action` toolbar popups, `chrome.tabs`, `chrome://extensions`).*
 
 | Approach | Summary | Trade-offs | Decision |
@@ -57,7 +57,7 @@ Upstream CEF 128–158 enforces a C++ invariant (`include/internal/cef_types_run
 
 ## 3. Workspace, Directory Layout & Documentation Deliverables
 
-To optimize compile times and RAM on the 0-swap Celeron N4020-and run domain/SQLite/security tests in `< 2 s` without linking `libcef.so`-the repo uses a **5-crate + 2-binary Cargo workspace**:
+To optimize compile times and RAM on the 0-swap Celeron N4020 (and run domain/SQLite/security tests in `< 2 s` without linking `libcef.so`), the repo uses a **5-crate + 2-binary Cargo workspace**:
 
 ```text
 /home/mukti/Projects/SO/banyux-browser/
@@ -127,19 +127,19 @@ CEF enforces that every persistent `CefRequestContextSettings.cache_path` must b
 ## 4. Process Model, Single-Instance Routing & Security Architecture
 
 ### 4.1 Single-Instance Main Process & `OnAlreadyRunningAppRelaunch`
-- `banyux-browser` runs a **single main browser process** across all open windows, profiles, and private sessions, conserving `~150–250 MiB` of duplicate main/GPU process overhead on entry-level hardware while keeping `browser-storage` a clean single-writer SQLite worker.
+- `banyux-browser` runs a **single main browser process** across all open windows, profiles, and private sessions, conserving `~150-250 MiB` of duplicate main/GPU process overhead on entry-level hardware while keeping `browser-storage` a clean single-writer SQLite worker.
 - When a second `banyux-browser` invocation occurs (e.g. clicking an `https://` link in another app, running `banyux-browser --profile work`, `banyux-browser --private`, or `banyux-browser --open-page downloads` from BANYUX Control Center), CEF invokes `CefBrowserProcessHandler::OnAlreadyRunningAppRelaunch(command_line, current_directory)` in the primary process:
   - `--private [URL]`: opens/reuses an isolated Private Window (scoped to `--profile <slug>` or `default_profile`).
   - `--profile <slug> [URL]`: opens `[URL]` (or `banyux://newtab`) in a window belonging to `<slug>`.
   - `--open-page <view>`: opens `banyux://<view>` in the most recently active normal window (or creates a `default_profile` window).
-  - Plain `[URL]` from `.desktop` handler (no `--profile` / `--private`): opens in the **most recently active normal (non-private) window**, or spawns a `default_profile` window if only private windows are open-never leaking external desktop clicks into a private session.
+  - Plain `[URL]` from `.desktop` handler (no `--profile` / `--private`): opens in the **most recently active normal (non-private) window**, or spawns a `default_profile` window if only private windows are open, never leaking external desktop clicks into a private session.
 - Read-only CLI flags (`--version`, `--help`, `--doctor`, `--status-json`) execute directly in Rust and exit **before** `CefInitialize` so they work headlessly in `< 15 ms` even while a browser window is running.
 
 ### 4.2 Linux Sandbox Preflight, Helper Isolation & Live `/proc` Audit
 - **Root Guard:** `geteuid() == 0` is rejected at `main()` startup before CLI or CEF initialization.
 - **Helper (`banyux-browser-helper`):** Set in `CefSettings.browser_subprocess_path`, links only `cef` + `libc`, runs `cef::execute_process`, and hosts Chromium's sandboxed `renderer`, `gpu-process`, `utility`, and `zygote` processes.
 - **Sandbox Enforcement (`CefSettings.no_sandbox = 0`):**
-  - Preflight inspects `/proc/sys/kernel/unprivileged_userns_clone` (must be `1` if present) and `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` (if `1` on Ubuntu 24.04 / BANYUX OS, verifies AppArmor allows `userns` or fails closed with exact remediation instructions-**never** enabling `--no-sandbox`).
+  - Preflight inspects `/proc/sys/kernel/unprivileged_userns_clone` (must be `1` if present) and `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` (if `1` on Ubuntu 24.04 / BANYUX OS, verifies AppArmor allows `userns` or fails closed with exact remediation instructions, **never** enabling `--no-sandbox`).
   - Post-spawn verifier reads `/proc/<renderer_pid>/status` to confirm `Seccomp: 2` and isolated namespaces, surfacing real status in `banyux://diagnostics` and `--doctor`.
 - **Site Isolation & TLS:** Chromium's strict Site Isolation and certificate validation remain enabled; `OnCertificateError` never auto-bypasses invalid certificates.
 
@@ -213,7 +213,7 @@ Transactional migration `migrations/0001_initial_schema.sql` creates all 7 requi
 
 ---
 
-## 7. Packaging, `glibc` Compatibility & Staged TDD Roadmap (Stages 0–9)
+## 7. Packaging, `glibc` Compatibility & Staged TDD Roadmap (Stages 0-9)
 
 ### 7.1 Cross-Distro Binary & CEF Runtime Packaging
 - **ELF Isolation:** `banyux-browser-bin` and `banyux-browser-helper` install under `/usr/lib/banyux-browser/` with `-Wl,-rpath,$ORIGIN` alongside the pinned CEF runtime (`libcef.so`, `icudtl.dat`, `v8_context_snapshot.bin`, `*.pak`, `locales/`, ANGLE/SwiftShader libs), exposed via `/usr/bin/banyux-browser`, `/etc/apparmor.d/banyux-browser`, and `/usr/share/applications/org.banyux.Browser.desktop`.

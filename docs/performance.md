@@ -1,6 +1,6 @@
 # BANYUX Browser - Empirical Performance & Resource Management Report
 
-**Hardware Under Test:** Intel Celeron N4020 (2 Cores / 2 Threads @ 1.10–2.80 GHz), 7.6 GiB RAM, 0 B Swap  
+**Hardware Under Test:** Intel Celeron N4020 (2 Cores / 2 Threads @ 1.10-2.80 GHz), 7.6 GiB RAM, 0 B Swap  
 **OS & Display Harness:** Arch Linux `x86_64`, Headless Xvfb (`1280x800x24`) + `dbus-run-session`  
 **Engine:** CEF `158.0.7+g8900448+chromium-158.0.8127.108` (`CEF_RUNTIME_STYLE_CHROME`, `no_sandbox = 0`, Site Isolation active)  
 **Benchmark Harness:** `apps/banyux-browser/tests/stage7_resource_hygiene_and_benchmark_tests.rs` & `crates/browser-engine/tests/stage0_cef_poc_gate.rs`

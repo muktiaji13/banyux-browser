@@ -4,7 +4,7 @@
 **Application ID:** `org.banyux.Browser` (`banyux-browser` + `banyux-browser-helper`)  
 **CEF Release:** `158.0.7+g8900448+chromium-158.0.8127.108` (Chromium `158.0.8127.108`, Branch `8127`)  
 **Rust Binding:** `cef = "=158.1.0"` (`158.1.0+158.0.7`, `default-features = false`, `features = ["sandbox"]`)  
-**Verification Hardware:** Intel Celeron N4020 (2C/2T @ 1.10–2.80 GHz), 7.6 GiB RAM, 0 B Swap, Arch Linux `x86_64`
+**Verification Hardware:** Intel Celeron N4020 (2C/2T @ 1.10-2.80 GHz), 7.6 GiB RAM, 0 B Swap, Arch Linux `x86_64`
 
 ---
 

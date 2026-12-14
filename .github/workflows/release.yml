@@ -19,8 +19,8 @@ jobs:
 
       - name: Install build and Chromium runtime dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get update || sudo apt-get update --allow-releaseinfo-change || true
+          sudo apt-get install -y --fix-missing \
             build-essential clang libclang-dev cmake ninja-build pkg-config dpkg-dev curl bzip2 \
             xvfb dbus-x11 desktop-file-utils apparmor \
             libgtk-3-dev libnss3 libnspr4 libasound2t64 libatk1.0-0t64 \
@@ -48,7 +48,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [[ -z "${VERSION}" || "${VERSION}" == "${GITHUB_REF_NAME}" ]]; then
-            VERSION="0.1.1"
+            VERSION="0.1.2"
           fi
           export CEF_PATH="${HOME}/.local/share/cef/158.0.7/cef_linux_x86_64"
           CARGO_BUILD_JOBS=2 ./scripts/build-release-assets.sh "${VERSION}"

@@ -1513,6 +1513,10 @@ impl BanyuxShellController {
             let inactive_globe =
                 render_icon_image(IconGlyph::TabGlobe, 16, COL_ICON_MUTED, None, 4.0);
 
+            let tab_count = tabs_snap.len().max(1);
+            let dyn_min_w = (640 / tab_count as c_int).clamp(36, 138);
+            let dyn_max_w = (960 / tab_count as c_int).clamp(56, 210);
+
             for (idx, island) in islands_snap.iter().enumerate() {
                 if let Some(slot) = tabs_snap.get(idx) {
                     let is_active = slot.tab_id == active_id;
@@ -1564,6 +1568,14 @@ impl BanyuxShellController {
                     island.body_panel.set_color(card_bg);
                     island.divider_bar.set_color(div_col);
                     island.select_fg.store(fg, Ordering::Relaxed);
+                    island.select_btn.set_minimum_size(Some(&Size {
+                        width: dyn_min_w,
+                        height: 24,
+                    }));
+                    island.select_btn.set_maximum_size(Some(&Size {
+                        width: dyn_max_w,
+                        height: 24,
+                    }));
 
                     island
                         .select_btn
@@ -1594,6 +1606,9 @@ impl BanyuxShellController {
                     }
 
                     island.close_btn.set_background_color(0x0000_0000);
+                    island
+                        .close_btn
+                        .set_visible(i32::from(is_active || tab_count < 9));
                     island.row_panel.panel.set_visible(1);
                 } else {
                     island.row_panel.panel.set_visible(0);

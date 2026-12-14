@@ -1,6 +1,6 @@
 # Maintainer: Mukutist <banyux-dev@mukutist.my.id>
 pkgname=banyux-browser
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Rust-managed Chromium desktop web browser via CEF3 Chrome Runtime for BANYUX OS & Linux"
 arch=('x86_64')

@@ -1,7 +1,7 @@
 # BANYUX Browser - Release Installation Guide
 
 **Application ID:** `org.banyux.Browser`  
-**Version:** `v0.1.1` (CEF `158.0.7` / Chromium `158.0.8127.108`)  
+**Version:** `v0.1.2` (CEF `158.0.7` / Chromium `158.0.8127.108`)  
 **Supported Platforms:** BANYUX OS, Ubuntu 24.04 LTS (`x86_64`), Arch Linux (`x86_64`)
 
 ---
@@ -20,7 +20,7 @@ BANYUX Browser enforces Chromium's multi-process User-Namespace + Seccomp-BPF sa
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
 sudo apt-get update
-sudo apt-get install -y ./banyux-browser_0.1.1_amd64.deb
+sudo apt-get install -y ./banyux-browser_0.1.2_amd64.deb
 banyux-browser --doctor
 ```
 
@@ -30,8 +30,8 @@ banyux-browser --doctor
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf banyux-browser-0.1.1-linux-x86_64.tar.gz
-cd banyux-browser-0.1.1-linux-x86_64
+tar -xzf banyux-browser-0.1.2-linux-x86_64.tar.gz
+cd banyux-browser-0.1.2-linux-x86_64
 sudo cp -a usr/. /usr/
 # On Ubuntu 24.04 / BANYUX OS with AppArmor userns restriction:
 sudo cp -a etc/apparmor.d/banyux-browser /etc/apparmor.d/banyux-browser
